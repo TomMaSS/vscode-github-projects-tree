@@ -2,7 +2,7 @@
   "name": "gh-projects-tree",
   "displayName": "GitHub Projects Tree",
   "description": "View and update a GitHub Projects v2 board in a native VS Code tree view.",
-  "version": "0.0.1",
+  "version": "0.2.0",
   "publisher": "tommass",
   "license": "MIT",
   "engines": {
@@ -47,6 +47,35 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "ghProjects.selectProject",
+        "title": "GH Projects: Switch Project",
+        "icon": "$(repo)"
+      },
+      {
+        "command": "ghProjects.groupBy",
+        "title": "GH Projects: Group By\u2026",
+        "icon": "$(group-by-ref-type)"
+      },
+      {
+        "command": "ghProjects.filter",
+        "title": "GH Projects: Filter / Search",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "ghProjects.createIssue",
+        "title": "GH Projects: New Issue from Selection",
+        "icon": "$(add)"
+      },
+      {
+        "command": "ghProjects.openDetail",
+        "title": "GH Projects: Open Details"
+      },
+      {
+        "command": "ghProjects.changeField",
+        "title": "GH Projects: Change Field\u2026",
+        "icon": "$(settings-gear)"
+      },
+      {
         "command": "ghProjects.setStatus",
         "title": "GH Projects: Set Status",
         "icon": "$(arrow-right)"
@@ -64,9 +93,34 @@
     "menus": {
       "view/title": [
         {
+          "command": "ghProjects.createIssue",
+          "when": "view == ghProjectsTree",
+          "group": "navigation@1"
+        },
+        {
+          "command": "ghProjects.filter",
+          "when": "view == ghProjectsTree",
+          "group": "navigation@2"
+        },
+        {
+          "command": "ghProjects.groupBy",
+          "when": "view == ghProjectsTree",
+          "group": "navigation@3"
+        },
+        {
+          "command": "ghProjects.selectProject",
+          "when": "view == ghProjectsTree",
+          "group": "navigation@4"
+        },
+        {
           "command": "ghProjects.refresh",
           "when": "view == ghProjectsTree",
-          "group": "navigation"
+          "group": "navigation@5"
+        },
+        {
+          "command": "ghProjects.openSettings",
+          "when": "view == ghProjectsTree",
+          "group": "1_cfg"
         }
       ],
       "view/item/context": [
@@ -76,9 +130,44 @@
           "group": "inline@1"
         },
         {
-          "command": "ghProjects.open",
+          "command": "ghProjects.changeField",
           "when": "view == ghProjectsTree && viewItem == ghItem",
           "group": "inline@2"
+        },
+        {
+          "command": "ghProjects.open",
+          "when": "view == ghProjectsTree && viewItem == ghItem",
+          "group": "inline@3"
+        },
+        {
+          "command": "ghProjects.openDetail",
+          "when": "view == ghProjectsTree && viewItem == ghItem",
+          "group": "1_open"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "ghProjects.openDetail",
+          "when": "false"
+        },
+        {
+          "command": "ghProjects.changeField",
+          "when": "false"
+        },
+        {
+          "command": "ghProjects.setStatus",
+          "when": "false"
+        },
+        {
+          "command": "ghProjects.open",
+          "when": "false"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "ghProjects.createIssue",
+          "when": "editorHasSelection",
+          "group": "9_gh"
         }
       ]
     },
@@ -115,12 +204,12 @@
     "test": "node ./out/test/runTest.js"
   },
   "devDependencies": {
+    "@types/mocha": "^10.0.6",
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.85.0",
-    "typescript": "^5.4.0",
-    "@vscode/test-electron": "^2.4.1",
+    "@vscode/test-electron": "^2.5.2",
+    "glob": "^10.4.0",
     "mocha": "^10.4.0",
-    "@types/mocha": "^10.0.6",
-    "glob": "^10.4.0"
+    "typescript": "^5.4.0"
   }
 }

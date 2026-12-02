@@ -1,187 +1,54 @@
 import * as vscode from 'vscode';
+import {
+  ProjectData,
+  ProjectItem,
+  ProjectRef,
+  getToken,
+  listProjects,
+  loadProject,
+  setSelect,
+  addDraftIssue,
+  fetchItemDetail
+} from './github';
 
-const GRAPHQL_ENDPOINT = 'https://api.github.com/graphql';
+const GROUP_ASSIGNEE = '__assignee__';
+const NO_VALUE = (field: string) => `No ${field}`;
+const UNASSIGNED = 'Unassigned';
 
-interface StatusOption { id: string; name: string; }
-
-interface ProjectItem {
-  id: string;
-  title: string;
-  url?: string;
-  number?: number;
-  statusName?: string;
-  typeIcon: string;
-}
-
-export interface ProjectData {
-  projectId: string;
-  title: string;
-  url: string;
-  statusFieldId?: string;
-  statusOptions: StatusOption[];
-  items: ProjectItem[];
-}
+const KEY_ACTIVE = 'ghProjects.activeNumber';
+const KEY_GROUP = 'ghProjects.groupBy';
 
 export type TreeNode =
   | { kind: 'column'; name: string }
   | { kind: 'item'; item: ProjectItem };
 
-const PROJECT_QUERY = `
-query($login: String!, $number: Int!, $cursor: String) {
-  owner: OWNER_ROOT(login: $login) {
-    projectV2(number: $number) {
-      id
-      title
-      url
-      fields(first: 30) {
-        nodes {
-          __typename
-          ... on ProjectV2SingleSelectField { id name options { id name } }
-        }
-      }
-      items(first: 100, after: $cursor) {
-        pageInfo { hasNextPage endCursor }
-        nodes {
-          id
-          content {
-            __typename
-            ... on Issue { title number url state }
-            ... on PullRequest { title number url state }
-            ... on DraftIssue { title }
-          }
-          fieldValues(first: 30) {
-            nodes {
-              __typename
-              ... on ProjectV2ItemFieldSingleSelectValue {
-                name
-                field { ... on ProjectV2SingleSelectField { id } }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}`;
-
-const UPDATE_STATUS_MUTATION = `
-mutation($project: ID!, $item: ID!, $field: ID!, $value: String!) {
-  updateProjectV2ItemFieldValue(input: {
-    projectId: $project, itemId: $item, fieldId: $field,
-    value: { singleSelectOptionId: $value }
-  }) { projectV2Item { id } }
-}`;
-
-async function getToken(): Promise<string> {
-  const envTok = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
-  if (envTok) {
-    return envTok;
-  }
-  const session = await vscode.authentication.getSession(
-    'github',
-    ['repo', 'project'],
-    { createIfNone: true }
-  );
-  return session.accessToken;
+interface Config {
+  owner: string;
+  projectNumber: number;
+  ownerType: string;
 }
 
-async function gql(token: string, query: string, variables: any): Promise<any> {
-  const doFetch: any = (globalThis as any).fetch;
-  const res = await doFetch(GRAPHQL_ENDPOINT, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      'User-Agent': 'vscode-gh-projects-tree'
-    },
-    body: JSON.stringify({ query, variables })
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`GitHub API ${res.status}: ${text}`);
-  }
-  const json: any = await res.json();
-  if (json.errors) {
-    throw new Error(json.errors.map((e: any) => e.message).join('; '));
-  }
-  return json.data;
-}
-
-async function loadProject(
-  token: string,
-  login: string,
-  number: number,
-  ownerType: string
-): Promise<ProjectData> {
-  const rootField = ownerType === 'org' ? 'organization' : 'user';
-  const query = PROJECT_QUERY.replace('OWNER_ROOT', rootField);
-
-  let cursor: string | null = null;
-  let project: any;
-  const rawItems: any[] = [];
-
-  do {
-    const data = await gql(token, query, { login, number, cursor });
-    project = data.owner && data.owner.projectV2;
-    if (!project) {
-      throw new Error(`Project "${login}" #${number} not found or no access (check scopes/ownerType).`);
-    }
-    rawItems.push(...project.items.nodes);
-    cursor = project.items.pageInfo.hasNextPage ? project.items.pageInfo.endCursor : null;
-  } while (cursor);
-
-  const statusField =
-    project.fields.nodes.find(
-      (f: any) => f.__typename === 'ProjectV2SingleSelectField' && f.name === 'Status'
-    ) ||
-    project.fields.nodes.find((f: any) => f.__typename === 'ProjectV2SingleSelectField');
-
-  const items: ProjectItem[] = rawItems.map((it: any) => {
-    const c = it.content || {};
-    let icon = 'circle-outline';
-    if (c.__typename === 'Issue') {
-      icon = c.state === 'CLOSED' ? 'issue-closed' : 'issues';
-    } else if (c.__typename === 'PullRequest') {
-      icon = 'git-pull-request';
-    } else if (c.__typename === 'DraftIssue') {
-      icon = 'note';
-    }
-    const statusValue = it.fieldValues.nodes.find(
-      (v: any) =>
-        v.__typename === 'ProjectV2ItemFieldSingleSelectValue' &&
-        statusField &&
-        v.field &&
-        v.field.id === statusField.id
-    );
-    return {
-      id: it.id,
-      title: c.title || '(untitled)',
-      url: c.url,
-      number: c.number,
-      statusName: statusValue ? statusValue.name : undefined,
-      typeIcon: icon
-    };
-  });
-
+function readConfig(): Config {
+  const cfg = vscode.workspace.getConfiguration('ghProjects');
   return {
-    projectId: project.id,
-    title: project.title,
-    url: project.url,
-    statusFieldId: statusField ? statusField.id : undefined,
-    statusOptions: statusField ? statusField.options : [],
-    items
+    owner: cfg.get<string>('owner', 'TomMaSS'),
+    projectNumber: cfg.get<number>('projectNumber', 1),
+    ownerType: cfg.get<string>('ownerType', 'user')
   };
 }
-
-export const NO_STATUS = 'No Status';
 
 export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
   private _onDidChangeTreeData = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
 
   private data?: ProjectData;
-  private loading = false;
-  private view?: vscode.TreeView<TreeNode>;
+  private inflight?: Promise<void>;
+  private filter = '';
+
+  constructor(
+    private readonly state: vscode.Memento,
+    private view?: vscode.TreeView<TreeNode>
+  ) {}
 
   setView(view: vscode.TreeView<TreeNode>): void {
     this.view = view;
@@ -191,36 +58,129 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
     return this.data;
   }
 
-  async load(): Promise<void> {
-    if (this.loading) { return; }
-    this.loading = true;
+  getGroupBy(): string {
+    const saved = this.state.get<string>(KEY_GROUP);
+    if (saved) { return saved; }
+    return this.data?.statusFieldId || '';
+  }
+
+  async setGroupBy(value: string): Promise<void> {
+    await this.state.update(KEY_GROUP, value);
+    this._onDidChangeTreeData.fire();
+  }
+
+  setFilter(text: string): void {
+    this.filter = text.trim().toLowerCase();
+    this._onDidChangeTreeData.fire();
+    if (this.view) {
+      this.view.message = this.filter ? `Filter: "${this.filter}"` : undefined;
+    }
+  }
+
+  private activeNumber(): number {
+    const saved = this.state.get<number>(KEY_ACTIVE);
+    return typeof saved === 'number' ? saved : readConfig().projectNumber;
+  }
+
+  async setActive(ref: ProjectRef): Promise<void> {
+    await this.state.update(KEY_ACTIVE, ref.number);
+    await this.load();
+  }
+
+  load(): Promise<void> {
+    if (this.inflight) { return this.inflight; }
+    this.inflight = this._load().finally(() => { this.inflight = undefined; });
+    return this.inflight;
+  }
+
+  private async _load(): Promise<void> {
     if (this.view) { this.view.message = 'Loading...'; }
     try {
-      const cfg = vscode.workspace.getConfiguration('ghProjects');
-      const owner = cfg.get<string>('owner', 'TomMaSS');
-      const number = cfg.get<number>('projectNumber', 1);
-      const ownerType = cfg.get<string>('ownerType', 'user');
+      const cfg = readConfig();
       const token = await getToken();
-      this.data = await loadProject(token, owner, number, ownerType);
+      this.data = await loadProject(token, cfg.owner, this.activeNumber(), cfg.ownerType);
       if (this.view) {
-        this.view.title = this.data.title || 'Issue Tracker';
-        this.view.message = undefined;
+        this.view.title = `Projects: ${this.data.title}`;
+        this.view.message = this.filter ? `Filter: "${this.filter}"` : undefined;
       }
     } catch (e: any) {
       this.data = undefined;
       if (this.view) { this.view.message = `Error: ${e.message}`; }
       vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
     } finally {
-      this.loading = false;
       this._onDidChangeTreeData.fire();
     }
   }
 
+  // ---- grouping helpers ----
+
+  private groupLabel(): string {
+    const g = this.getGroupBy();
+    if (g === GROUP_ASSIGNEE) { return 'Assignee'; }
+    const f = this.data?.singleSelectFields.find(x => x.id === g);
+    return f ? f.name : 'Status';
+  }
+
+  private valueOf(item: ProjectItem): string {
+    const g = this.getGroupBy();
+    if (g === GROUP_ASSIGNEE) {
+      return item.assignees.length ? item.assignees[0] : UNASSIGNED;
+    }
+    return item.singleSelects[g] || NO_VALUE(this.groupLabel());
+  }
+
+  private columns(): string[] {
+    if (!this.data) { return []; }
+    const g = this.getGroupBy();
+    const items = this.filtered();
+    if (g === GROUP_ASSIGNEE) {
+      const set = new Set<string>();
+      let hasUnassigned = false;
+      for (const it of items) {
+        if (it.assignees.length) { it.assignees.slice(0, 1).forEach(a => set.add(a)); }
+        else { hasUnassigned = true; }
+      }
+      const names = [...set].sort();
+      if (hasUnassigned) { names.push(UNASSIGNED); }
+      return names;
+    }
+    const field = this.data.singleSelectFields.find(f => f.id === g);
+    const names = field ? field.options.map(o => o.name) : [];
+    if (items.some(it => !it.singleSelects[g])) { names.push(NO_VALUE(this.groupLabel())); }
+    return names;
+  }
+
+  private filtered(): ProjectItem[] {
+    if (!this.data) { return []; }
+    if (!this.filter) { return this.data.items; }
+    const f = this.filter;
+    return this.data.items.filter(it =>
+      it.title.toLowerCase().includes(f) ||
+      String(it.number || '').includes(f) ||
+      it.assignees.some(a => a.toLowerCase().includes(f))
+    );
+  }
+
+  private badges(item: ProjectItem): string {
+    if (!this.data) { return ''; }
+    const g = this.getGroupBy();
+    const parts: string[] = [];
+    for (const f of this.data.singleSelectFields) {
+      if (f.id === g) { continue; }
+      const v = item.singleSelects[f.id];
+      if (v) { parts.push(v); }
+    }
+    if (g !== GROUP_ASSIGNEE && item.assignees.length) {
+      parts.push(item.assignees.map(a => '@' + a).join(' '));
+    }
+    return parts.join(' · ');
+  }
+
+  // ---- TreeDataProvider ----
+
   getTreeItem(node: TreeNode): vscode.TreeItem {
     if (node.kind === 'column') {
-      const count = this.data
-        ? this.data.items.filter(i => (i.statusName || NO_STATUS) === node.name).length
-        : 0;
+      const count = this.filtered().filter(i => this.valueOf(i) === node.name).length;
       const ti = new vscode.TreeItem(node.name, vscode.TreeItemCollapsibleState.Expanded);
       ti.description = String(count);
       ti.iconPath = new vscode.ThemeIcon('list-unordered');
@@ -231,81 +191,299 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
     const label = it.number ? `#${it.number} ${it.title}` : it.title;
     const ti = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.None);
     ti.iconPath = new vscode.ThemeIcon(it.typeIcon);
+    ti.description = this.badges(it);
     ti.contextValue = 'ghItem';
-    ti.tooltip = it.title;
-    if (it.url) {
-      ti.command = {
-        command: 'ghProjects.open',
-        title: 'Open in Browser',
-        arguments: [node]
-      };
-    }
+    const tip = new vscode.MarkdownString();
+    tip.appendMarkdown(`**${it.title}**\n\n`);
+    const b = this.badges(it);
+    if (b) { tip.appendMarkdown(b + '\n\n'); }
+    if (it.url) { tip.appendMarkdown(`[open on github](${it.url})`); }
+    ti.tooltip = tip;
+    ti.command = { command: 'ghProjects.openDetail', title: 'Open', arguments: [node] };
     return ti;
   }
 
   getChildren(node?: TreeNode): TreeNode[] {
     if (!this.data) { return []; }
     if (!node) {
-      const names = this.data.statusOptions.map(o => o.name);
-      if (this.data.items.some(i => !i.statusName)) {
-        names.push(NO_STATUS);
-      }
-      return names.map(name => ({ kind: 'column', name } as TreeNode));
+      return this.columns().map(name => ({ kind: 'column', name } as TreeNode));
     }
     if (node.kind === 'column') {
-      return this.data.items
-        .filter(i => (i.statusName || NO_STATUS) === node.name)
+      return this.filtered()
+        .filter(i => this.valueOf(i) === node.name)
         .map(item => ({ kind: 'item', item } as TreeNode));
     }
     return [];
   }
 }
 
-export function buildStatusMutationVars(
-  data: ProjectData,
-  itemId: string,
-  optionName: string
-): { project: string; item: string; field: string; value: string } {
-  if (!data.statusFieldId) {
-    throw new Error('project has no Status field');
-  }
-  const option = data.statusOptions.find(o => o.name === optionName);
-  if (!option) {
-    throw new Error(`unknown status option: ${optionName}`);
-  }
-  return {
-    project: data.projectId,
-    item: itemId,
-    field: data.statusFieldId,
-    value: option.id
-  };
+// ---------- detail webview ----------
+
+let detailPanel: vscode.WebviewPanel | undefined;
+
+function esc(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-async function setStatus(provider: ProjectsProvider, node?: TreeNode): Promise<void> {
+function detailHtml(
+  data: ProjectData,
+  item: ProjectItem,
+  detail: { title: string; url?: string; state?: string; body: string; author?: string; comments: { author: string; body: string; createdAt: string }[] }
+): string {
+  const fields = data.singleSelectFields.map(f => {
+    const current = item.singleSelects[f.id] || '';
+    const opts = f.options.map(o => {
+      const active = o.name === current ? ' active' : '';
+      return `<button class="chip${active}" data-field="${f.id}" data-opt="${esc(o.name)}">${esc(o.name)}</button>`;
+    }).join('');
+    return `<div class="field"><div class="flabel">${esc(f.name)}</div><div class="chips">${opts}</div></div>`;
+  }).join('');
+
+  const comments = detail.comments.length
+    ? detail.comments.map(c =>
+        `<div class="comment"><div class="cmeta">@${esc(c.author)} · ${esc(c.createdAt.slice(0, 10))}</div><div class="cbody">${esc(c.body)}</div></div>`
+      ).join('')
+    : '<div class="muted">No comments.</div>';
+
+  const assignees = item.assignees.length ? item.assignees.map(a => '@' + esc(a)).join(', ') : '<span class="muted">unassigned</span>';
+  const openBtn = detail.url ? `<button id="openBtn" class="link">Open on GitHub ↗</button>` : '';
+  const stateBadge = detail.state ? `<span class="state">${esc(detail.state)}</span>` : `<span class="state">${esc(item.contentType)}</span>`;
+
+  return `<!DOCTYPE html>
+<html><head><meta charset="utf-8"/>
+<style>
+  body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); padding: 12px 16px; }
+  h1 { font-size: 1.15em; margin: 0 0 6px; }
+  .state { font-size: .75em; border: 1px solid var(--vscode-panel-border); border-radius: 10px; padding: 1px 8px; margin-left: 6px; opacity: .8; }
+  .muted { opacity: .6; }
+  .field { margin: 10px 0; }
+  .flabel { font-size: .75em; text-transform: uppercase; letter-spacing: .05em; opacity: .7; margin-bottom: 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: 1px solid transparent; border-radius: 12px; padding: 2px 10px; cursor: pointer; font-size: .85em; }
+  .chip:hover { border-color: var(--vscode-focusBorder); }
+  .chip.active { background: var(--vscode-button-background); color: var(--vscode-button-foreground); font-weight: 600; }
+  .link { background: none; color: var(--vscode-textLink-foreground); border: none; cursor: pointer; padding: 0; font-size: .9em; }
+  hr { border: none; border-top: 1px solid var(--vscode-panel-border); margin: 14px 0; }
+  .body { white-space: pre-wrap; line-height: 1.45; }
+  .comment { border-top: 1px solid var(--vscode-panel-border); padding: 8px 0; }
+  .cmeta { font-size: .78em; opacity: .7; margin-bottom: 3px; }
+  .cbody { white-space: pre-wrap; }
+  .row { display:flex; align-items:center; justify-content: space-between; }
+</style></head>
+<body>
+  <div class="row"><h1>${esc(detail.title)} ${stateBadge}</h1>${openBtn}</div>
+  <div class="muted">${item.number ? '#' + item.number + ' · ' : ''}assignees: ${assignees}</div>
+  <hr/>
+  ${fields}
+  <hr/>
+  <div class="body">${esc(detail.body) || '<span class="muted">No description.</span>'}</div>
+  <hr/>
+  <div class="flabel">Comments (${detail.comments.length})</div>
+  ${comments}
+  <script>
+    const vscode = acquireVsCodeApi();
+    document.querySelectorAll('.chip').forEach(b => b.addEventListener('click', () => {
+      vscode.postMessage({ type: 'setField', field: b.dataset.field, opt: b.dataset.opt });
+    }));
+    const ob = document.getElementById('openBtn');
+    if (ob) ob.addEventListener('click', () => vscode.postMessage({ type: 'open' }));
+  </script>
+</body></html>`;
+}
+
+async function openDetail(provider: ProjectsProvider, node?: TreeNode): Promise<void> {
   if (!node || node.kind !== 'item') { return; }
   const data = provider.getData();
-  if (!data || !data.statusFieldId || data.statusOptions.length === 0) {
-    vscode.window.showErrorMessage('GH Projects: no Status field in this project.');
-    return;
+  if (!data) { return; }
+  const item = node.item;
+
+  if (!detailPanel) {
+    detailPanel = vscode.window.createWebviewPanel(
+      'ghProjectsDetail',
+      item.title,
+      vscode.ViewColumn.Beside,
+      { enableScripts: true, retainContextWhenHidden: true }
+    );
+    detailPanel.onDidDispose(() => { detailPanel = undefined; });
   }
+  detailPanel.title = item.title;
+
+  const render = async () => {
+    let detail;
+    try {
+      const token = await getToken();
+      detail = item.contentId
+        ? await fetchItemDetail(token, item.contentId)
+        : { title: item.title, url: item.url, state: item.state, body: '', comments: [] };
+    } catch (e: any) {
+      detail = { title: item.title, url: item.url, state: item.state, body: `Failed to load details: ${e.message}`, comments: [] };
+    }
+    detailPanel!.webview.html = detailHtml(data, item, detail);
+  };
+
+  detailPanel.webview.onDidReceiveMessage(async (msg: any) => {
+    if (msg.type === 'open' && item.url) {
+      vscode.env.openExternal(vscode.Uri.parse(item.url));
+    } else if (msg.type === 'setField') {
+      try {
+        const token = await getToken();
+        await setSelect(token, data, item.id, msg.field, msg.opt);
+        item.singleSelects[msg.field] = msg.opt; // optimistic
+        await render();
+        await provider.load();
+        vscode.window.setStatusBarMessage('GH Projects: field updated', 2500);
+      } catch (e: any) {
+        vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
+      }
+    }
+  });
+
+  detailPanel.reveal(vscode.ViewColumn.Beside);
+  await render();
+}
+
+// ---------- commands ----------
+
+async function selectProject(provider: ProjectsProvider): Promise<void> {
+  try {
+    const cfg = readConfig();
+    const token = await getToken();
+    const projects = await listProjects(token, cfg.owner, cfg.ownerType);
+    if (!projects.length) {
+      vscode.window.showInformationMessage('GH Projects: no open projects for this owner.');
+      return;
+    }
+    const pick = await vscode.window.showQuickPick(
+      projects.map(p => ({ label: `#${p.number} ${p.title}`, ref: p })),
+      { placeHolder: 'Select active project' }
+    );
+    if (pick) { await provider.setActive((pick as any).ref); }
+  } catch (e: any) {
+    vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
+  }
+}
+
+async function chooseGroupBy(provider: ProjectsProvider): Promise<void> {
+  const data = provider.getData();
+  if (!data) { return; }
+  const options = [
+    ...data.singleSelectFields.map(f => ({ label: f.name, id: f.id })),
+    { label: 'Assignee', id: GROUP_ASSIGNEE }
+  ];
   const pick = await vscode.window.showQuickPick(
-    data.statusOptions.map(o => o.name),
-    { placeHolder: `Set status for "${node.item.title}"` }
+    options.map(o => o.label),
+    { placeHolder: 'Group board by…' }
+  );
+  if (!pick) { return; }
+  const chosen = options.find(o => o.label === pick);
+  if (chosen) { await provider.setGroupBy(chosen.id); }
+}
+
+async function changeField(provider: ProjectsProvider, node?: TreeNode): Promise<void> {
+  if (!node || node.kind !== 'item') { return; }
+  const data = provider.getData();
+  if (!data || !data.singleSelectFields.length) { return; }
+  const fieldPick = await vscode.window.showQuickPick(
+    data.singleSelectFields.map(f => f.name),
+    { placeHolder: 'Which field to change?' }
+  );
+  if (!fieldPick) { return; }
+  const field = data.singleSelectFields.find(f => f.name === fieldPick)!;
+  const optPick = await vscode.window.showQuickPick(
+    field.options.map(o => o.name),
+    { placeHolder: `Set ${field.name} for "${node.item.title}"` }
+  );
+  if (!optPick) { return; }
+  try {
+    const token = await getToken();
+    await setSelect(token, data, node.item.id, field.id, optPick);
+    await provider.load();
+    vscode.window.setStatusBarMessage(`GH Projects: ${field.name} → ${optPick}`, 2500);
+  } catch (e: any) {
+    vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
+  }
+}
+
+async function setStatusQuick(provider: ProjectsProvider, node?: TreeNode): Promise<void> {
+  if (!node || node.kind !== 'item') { return; }
+  const data = provider.getData();
+  if (!data || !data.statusFieldId) { return; }
+  const field = data.singleSelectFields.find(f => f.id === data.statusFieldId)!;
+  const pick = await vscode.window.showQuickPick(
+    field.options.map(o => o.name),
+    { placeHolder: `Set Status for "${node.item.title}"` }
   );
   if (!pick) { return; }
   try {
     const token = await getToken();
-    const vars = buildStatusMutationVars(data, node.item.id, pick);
-    await gql(token, UPDATE_STATUS_MUTATION, vars);
+    await setSelect(token, data, node.item.id, field.id, pick);
     await provider.load();
-    vscode.window.setStatusBarMessage(`GH Projects: moved to "${pick}"`, 3000);
+    vscode.window.setStatusBarMessage(`GH Projects: moved to "${pick}"`, 2500);
+  } catch (e: any) {
+    vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
+  }
+}
+
+async function filterBoard(provider: ProjectsProvider): Promise<void> {
+  const text = await vscode.window.showInputBox({
+    placeHolder: 'Filter by title / #number / @assignee (empty to clear)',
+    prompt: 'Filter board'
+  });
+  provider.setFilter(text || '');
+}
+
+function currentBranch(): string | undefined {
+  try {
+    const git = vscode.extensions.getExtension('vscode.git')?.exports;
+    const api = git?.getAPI?.(1);
+    const repo = api?.repositories?.[0];
+    return repo?.state?.HEAD?.name;
+  } catch {
+    return undefined;
+  }
+}
+
+async function createIssue(provider: ProjectsProvider): Promise<void> {
+  const data = provider.getData();
+  if (!data) {
+    vscode.window.showErrorMessage('GH Projects: load a project first.');
+    return;
+  }
+  const editor = vscode.window.activeTextEditor;
+  let defaultTitle = '';
+  let bodyCtx = '';
+  if (editor) {
+    const sel = editor.document.getText(editor.selection).trim();
+    const rel = vscode.workspace.asRelativePath(editor.document.uri);
+    const start = editor.selection.start.line + 1;
+    const end = editor.selection.end.line + 1;
+    const loc = start === end ? `${rel}:${start}` : `${rel}:${start}-${end}`;
+    defaultTitle = sel ? sel.split('\n')[0].slice(0, 80) : '';
+    const branch = currentBranch();
+    bodyCtx = `From \`${loc}\`${branch ? ` on branch \`${branch}\`` : ''}\n\n`;
+    if (sel) { bodyCtx += '```\n' + sel + '\n```\n'; }
+  }
+  const title = await vscode.window.showInputBox({
+    prompt: 'New draft issue title',
+    value: defaultTitle
+  });
+  if (!title) { return; }
+  const body = await vscode.window.showInputBox({
+    prompt: 'Body (optional)',
+    value: bodyCtx
+  });
+  try {
+    const token = await getToken();
+    await addDraftIssue(token, data.projectId, title, body || '');
+    await provider.load();
+    vscode.window.showInformationMessage(`GH Projects: created "${title}"`);
   } catch (e: any) {
     vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
   }
 }
 
 export function activate(context: vscode.ExtensionContext): any {
-  const provider = new ProjectsProvider();
+  const provider = new ProjectsProvider(context.globalState);
   const view = vscode.window.createTreeView<TreeNode>('ghProjectsTree', {
     treeDataProvider: provider,
     showCollapseAll: true
@@ -315,27 +493,28 @@ export function activate(context: vscode.ExtensionContext): any {
   context.subscriptions.push(
     view,
     vscode.commands.registerCommand('ghProjects.refresh', () => provider.load()),
-    vscode.commands.registerCommand('ghProjects.open', (node?: TreeNode) => {
-      if (node && node.kind === 'item' && node.item.url) {
-        vscode.env.openExternal(vscode.Uri.parse(node.item.url));
+    vscode.commands.registerCommand('ghProjects.selectProject', () => selectProject(provider)),
+    vscode.commands.registerCommand('ghProjects.groupBy', () => chooseGroupBy(provider)),
+    vscode.commands.registerCommand('ghProjects.filter', () => filterBoard(provider)),
+    vscode.commands.registerCommand('ghProjects.createIssue', () => createIssue(provider)),
+    vscode.commands.registerCommand('ghProjects.changeField', (n?: TreeNode) => changeField(provider, n)),
+    vscode.commands.registerCommand('ghProjects.setStatus', (n?: TreeNode) => setStatusQuick(provider, n)),
+    vscode.commands.registerCommand('ghProjects.openDetail', (n?: TreeNode) => openDetail(provider, n)),
+    vscode.commands.registerCommand('ghProjects.open', (n?: TreeNode) => {
+      if (n && n.kind === 'item' && n.item.url) {
+        vscode.env.openExternal(vscode.Uri.parse(n.item.url));
       }
     }),
-    vscode.commands.registerCommand('ghProjects.setStatus', (node?: TreeNode) =>
-      setStatus(provider, node)
-    ),
     vscode.commands.registerCommand('ghProjects.openSettings', () =>
       vscode.commands.executeCommand('workbench.action.openSettings', 'ghProjects')
     ),
     vscode.workspace.onDidChangeConfiguration(e => {
-      if (e.affectsConfiguration('ghProjects')) {
-        provider.load();
-      }
+      if (e.affectsConfiguration('ghProjects')) { provider.load(); }
     })
   );
 
   provider.load();
-
-  return { provider, buildStatusMutationVars, NO_STATUS };
+  return { provider };
 }
 
 export function deactivate(): void {}
