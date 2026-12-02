@@ -83,7 +83,21 @@ GH_TOKEN="$(gh auth token)" npm test
 ```
 
 They assert activation, command registration, live load, grouping invariants,
-tree rendering, and the mutation payload builder.
+tree rendering, and the mutation payload builder, plus the board: data model,
+webview logic, controller (fake API), provider races, webview render and a real
+VS Code theme switch.
+
+Opt-in live write test (creates a throwaway project on the token owner's
+account, runs drafts / moves / field edits through the real write path,
+verifies each against the server, then deletes the project):
+
+```bash
+GH_LIVE_WRITE=1 GH_TOKEN="$(gh auth token)" npm test
+```
+
+GitHub Projects reads lag writes (new drafts take 1–4 s to appear), so after
+every write the board re-reads until the server shows the change before
+publishing; stale reads never revert the optimistic UI.
 
 ## Package / install locally
 

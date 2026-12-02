@@ -25,12 +25,15 @@ export interface BoardApi {
 
 export interface Snapshot { model?: BoardModel; generation: number; stale: boolean; error?: string; }
 
-export interface ReloadResult { ok: boolean; error?: string; superseded?: boolean; }
+export interface ReloadResult { ok: boolean; error?: string; superseded?: boolean; notYet?: boolean; }
 
 export interface BoardHost {
   snapshot(): Snapshot;
-  /** Forced reload of the active project; resolves after data was published. */
-  reload(): Promise<ReloadResult>;
+  /**
+   * Forced reload of the active project. With `accept`, data that does not
+   * satisfy it is not published and `notYet` is returned (caller retries).
+   */
+  reload(accept?: (m: BoardModel) => boolean): Promise<ReloadResult>;
   post(msg: unknown): void;
   openUrl(url: string): void;
   pickProject(projectNumber: number): Promise<void>;
@@ -55,13 +58,32 @@ export interface OpResult {
 
 class Rejected extends Error {}
 
-interface Step { label: string; run: () => Promise<void>; }
+interface Step {
+  label: string;
+  run: () => Promise<void>;
+  /** What the server must show once this step's write is visible to reads. */
+  check?: (m: BoardModel) => boolean;
+}
+
+export interface ControllerOptions {
+  /** Waits between read-after-write retries (GitHub reads lag writes by up to ~4 s). */
+  retryDelaysMs?: number[];
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const DEFAULT_RETRY_DELAYS = [0, 400, 700, 1000, 1500, 2000, 2500, 3000];
 
 export class BoardController {
   private chain: Promise<void> = Promise.resolve();
   private detailReq = '';
 
-  constructor(private readonly api: BoardApi, private readonly host: BoardHost) {}
+  private readonly retryDelays: number[];
+  private readonly sleep: (ms: number) => Promise<void>;
+
+  constructor(private readonly api: BoardApi, private readonly host: BoardHost, opts: ControllerOptions = {}) {
+    this.retryDelays = opts.retryDelaysMs || DEFAULT_RETRY_DELAYS;
+    this.sleep = opts.sleep || (ms => new Promise(r => setTimeout(r, ms)));
+  }
 
   /** Entry point for every message from the webview. Resolves when handled. */
   handle(msg: any): Promise<void> {
@@ -97,13 +119,40 @@ export class BoardController {
     return next;
   }
 
-  private async reloadAndCheck(): Promise<void> {
-    let res: ReloadResult;
-    try { res = await this.host.reload(); }
-    catch (e: any) { res = { ok: false, error: e && e.message }; }
+  /**
+   * Reload after a write. With `expect`, keep re-reading until the server
+   * shows the write (GitHub Projects reads lag writes); stale reads are not
+   * published, so the optimistic UI stays. If the server never catches up,
+   * publish what it has and say the board may be out of sync.
+   */
+  private async reloadAndCheck(expect?: (m: BoardModel) => boolean, label = ''): Promise<void> {
+    const once = async (accept?: (m: BoardModel) => boolean): Promise<ReloadResult> => {
+      try { return await this.host.reload(accept); }
+      catch (e: any) { return { ok: false, error: e && e.message }; }
+    };
+    if (expect) {
+      for (const delay of this.retryDelays) {
+        if (delay) { await this.sleep(delay); }
+        const r = await once(expect);
+        if (r.ok || r.superseded) { return; }
+        if (!r.notYet) {
+          this.host.post({ type: 'unsynced', message: `Board may be out of sync — refresh failed: ${r.error || 'unknown error'}` });
+          return;
+        }
+      }
+    }
+    const res = await once();
     if (!res.ok && !res.superseded) {
       this.host.post({ type: 'unsynced', message: `Board may be out of sync — refresh failed: ${res.error || 'unknown error'}` });
+    } else if (expect && res.ok) {
+      this.host.post({ type: 'unsynced', message: `GitHub does not show "${label}" yet — it may appear after Refresh` });
     }
+  }
+
+  /** Conjunction of the checks of the steps that succeeded. */
+  private expectFrom(steps: Step[]): ((m: BoardModel) => boolean) | undefined {
+    const checks = steps.map(s => s.check).filter((c): c is (m: BoardModel) => boolean => !!c);
+    return checks.length ? (m => checks.every(c => c(m))) : undefined;
   }
 
   /** Plan steps (validation may reject), run them in order, report, then reload. */
@@ -118,10 +167,12 @@ export class BoardController {
       return;
     }
     const done: string[] = [];
+    const doneSteps: Step[] = [];
     for (const step of planned.steps) {
       try {
         await step.run();
         done.push(step.label);
+        doneSteps.push(step);
       } catch (e: any) {
         const status: OpStatus = done.length ? 'partial' : 'failed';
         const saved = done.length ? `${done.join('; ')} — saved. ` : '';
@@ -130,12 +181,12 @@ export class BoardController {
           message: `${saved}Not saved: ${step.label}: ${e && e.message}`,
           createdItemId: planned.created && planned.created.id
         });
-        await this.reloadAndCheck();
+        await this.reloadAndCheck(this.expectFrom(doneSteps), done.join('; '));
         return;
       }
     }
     this.post({ type: 'opResult', opId: id, status: 'ok', done, message: planned.label, createdItemId: planned.created && planned.created.id });
-    await this.reloadAndCheck();
+    await this.reloadAndCheck(this.expectFrom(doneSteps), planned.label);
   }
 
   private post(r: OpResult): void { this.host.post(r); }
@@ -180,9 +231,10 @@ export class BoardController {
   }
 
   private selectStep(m: BoardModel, itemId: string, f: BField, optionId: string | null): Step {
+    const check = valueIs(itemId, f.id, optionId === null ? null : { optionId });
     return optionId === null
-      ? { label: `${f.name} cleared`, run: () => this.api.clear(m.projectId, itemId, f.id) }
-      : { label: `${f.name} → ${this.optName(f, optionId)}`, run: () => this.api.setOption(m.projectId, itemId, f.id, optionId) };
+      ? { label: `${f.name} cleared`, run: () => this.api.clear(m.projectId, itemId, f.id), check }
+      : { label: `${f.name} → ${this.optName(f, optionId)}`, run: () => this.api.setOption(m.projectId, itemId, f.id, optionId), check };
   }
 
   private currentOption(it: BItem, fieldId: string): string | null {
@@ -201,18 +253,18 @@ export class BoardController {
     if (f.type === 'TEXT' || f.type === 'OTHER') { throw new Rejected(`${f.name} cannot be edited here`); }
     let step: Step;
     if (v === null) {
-      step = { label: `${f.name} cleared`, run: () => this.api.clear(m.projectId, it.id, f.id) };
+      step = { label: `${f.name} cleared`, run: () => this.api.clear(m.projectId, it.id, f.id), check: valueIs(it.id, f.id, null) };
     } else if ('optionId' in v) {
       const name = this.option(f, v.optionId);
-      step = { label: `${f.name} → ${name}`, run: () => this.api.setOption(m.projectId, it.id, f.id, v.optionId) };
+      step = { label: `${f.name} → ${name}`, run: () => this.api.setOption(m.projectId, it.id, f.id, v.optionId), check: valueIs(it.id, f.id, { optionId: v.optionId }) };
     } else if ('number' in v) {
       if (f.type !== 'NUMBER') { throw new Rejected(`${f.name} is not a number field`); }
       if (typeof v.number !== 'number' || !isFinite(v.number)) { throw new Rejected('Invalid number'); }
-      step = { label: `${f.name} → ${v.number}`, run: () => this.api.setNumber(m.projectId, it.id, f.id, v.number) };
+      step = { label: `${f.name} → ${v.number}`, run: () => this.api.setNumber(m.projectId, it.id, f.id, v.number), check: valueIs(it.id, f.id, { number: v.number }) };
     } else if ('date' in v) {
       if (f.type !== 'DATE') { throw new Rejected(`${f.name} is not a date field`); }
       if (!isValidDate(v.date)) { throw new Rejected('Invalid date'); }
-      step = { label: `${f.name} → ${v.date}`, run: () => this.api.setDate(m.projectId, it.id, f.id, v.date) };
+      step = { label: `${f.name} → ${v.date}`, run: () => this.api.setDate(m.projectId, it.id, f.id, v.date), check: valueIs(it.id, f.id, { date: v.date }) };
     } else {
       throw new Rejected('Unsupported value');
     }
@@ -241,7 +293,7 @@ export class BoardController {
         if (after === it.id) { throw new Rejected('Item cannot be placed after itself'); }
         this.item(m, after);
       }
-      steps.push({ label: 'position', run: () => this.api.setPosition(m.projectId, it.id, after) });
+      steps.push({ label: 'position', run: () => this.api.setPosition(m.projectId, it.id, after), check: positionIs(it.id, after) });
     }
     if (!steps.length) { throw new Rejected('Nothing to change'); }
     return { steps, label: steps.map(s => s.label).join('; ') };
@@ -266,11 +318,13 @@ export class BoardController {
     const created: { id?: string } = {};
     const steps: Step[] = [{
       label: 'draft created',
-      run: async () => { created.id = await this.api.addDraft(m.projectId, title); }
+      run: async () => { created.id = await this.api.addDraft(m.projectId, title); },
+      check: mm => !!created.id && mm.items.some(i => i.id === created.id)
     }];
     const need = () => { if (!created.id) { throw new Error('draft id missing'); } return created.id; };
-    if (colOpt) { steps.push({ label: `${colField.name} → ${this.optName(colField, colOpt)}`, run: () => this.api.setOption(m.projectId, need(), colField.id, colOpt) }); }
-    if (laneField && laneOpt) { const lf = laneField; const lo = laneOpt; steps.push({ label: `${lf.name} → ${this.optName(lf, lo)}`, run: () => this.api.setOption(m.projectId, need(), lf.id, lo) }); }
+    const createdValueIs = (fieldId: string, optionId: string) => (mm: BoardModel) => !!created.id && valueIs(created.id, fieldId, { optionId })(mm);
+    if (colOpt) { steps.push({ label: `${colField.name} → ${this.optName(colField, colOpt)}`, run: () => this.api.setOption(m.projectId, need(), colField.id, colOpt), check: createdValueIs(colField.id, colOpt) }); }
+    if (laneField && laneOpt) { const lf = laneField; const lo = laneOpt; steps.push({ label: `${lf.name} → ${this.optName(lf, lo)}`, run: () => this.api.setOption(m.projectId, need(), lf.id, lo), check: createdValueIs(lf.id, lo) }); }
     return { steps, label: `Draft "${title}" created`, created };
   }
 
@@ -300,4 +354,32 @@ export class BoardController {
       this.host.post({ type: 'projects', projects: [], error: e.message });
     }
   }
+}
+
+// ---------- read-after-write checks ----------
+
+type Expected = { optionId: string } | { number: number } | { date: string } | null;
+
+/** The item's field holds exactly `expected` (null = no value). */
+export function valueIs(itemId: string, fieldId: string, expected: Expected) {
+  return (m: BoardModel): boolean => {
+    const it = m.items.find(i => i.id === itemId);
+    if (!it) { return false; }
+    const v = it.values[fieldId] as any;
+    if (expected === null) { return v === undefined; }
+    if (!v) { return false; }
+    if ('optionId' in expected) { return v.optionId === expected.optionId; }
+    if ('number' in expected) { return v.number === expected.number; }
+    return v.date === expected.date;
+  };
+}
+
+/** The item sits directly after `afterId` (or first, for null) in project order. */
+export function positionIs(itemId: string, afterId: string | null) {
+  return (m: BoardModel): boolean => {
+    const idx = m.items.findIndex(i => i.id === itemId);
+    if (idx < 0) { return false; }
+    if (afterId === null) { return idx === 0; }
+    return idx > 0 && m.items[idx - 1].id === afterId;
+  };
 }

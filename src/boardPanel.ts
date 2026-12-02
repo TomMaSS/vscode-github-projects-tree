@@ -2,6 +2,7 @@
 // board and forwards webview messages to the BoardController.
 import * as vscode from 'vscode';
 import { BoardApi, BoardController, ReloadResult, Snapshot } from './boardController';
+import type { BoardModel } from './model';
 import { nonce } from './board';
 import {
   getToken, setFieldValue, clearFieldValue, setPosition, addDraftIssue, fetchItemDetail,
@@ -11,12 +12,24 @@ import {
 /** What the board needs from the project provider (kept narrow to avoid a cycle). */
 export interface BoardSource {
   snapshot(): { data?: ProjectData; generation: number; stale: boolean; error?: string };
-  load(opts?: { force?: boolean }): Promise<{ ok: boolean; error?: string; superseded?: boolean }>;
+  load(opts?: { force?: boolean; accept?: (d: ProjectData) => boolean }): Promise<{ ok: boolean; error?: string; superseded?: boolean; notYet?: boolean }>;
   onDidLoad: vscode.Event<unknown>;
   setActive(ref: { number: number }): Promise<unknown>;
 }
 
-export interface RenderedAck { generation: number; projectId?: string; columns: number; cards: number; }
+export interface RenderedAck { generation: number; projectId?: string; columns: number; cards: number; theme?: string; }
+
+/** Snapshot + read-after-write reload on top of a project source; shared by the panel and live tests. */
+export function sourceAdapter(source: BoardSource): { snapshot(): Snapshot; reload(accept?: (m: BoardModel) => boolean): Promise<ReloadResult> } {
+  return {
+    snapshot: () => {
+      const s = source.snapshot();
+      return { model: s.data?.model, generation: s.generation, stale: s.stale, error: s.error };
+    },
+    reload: (accept?: (m: BoardModel) => boolean) =>
+      source.load({ force: true, accept: accept && (d => !!d.model && accept(d.model)) })
+  };
+}
 
 export function githubBoardApi(): BoardApi {
   return {
@@ -110,9 +123,10 @@ export class BoardPanel {
     listProjects: () => Promise<{ number: number; title: string }[]>
   ) {
     panel.iconPath = vscode.Uri.joinPath(extUri, 'media', 'icon.svg');
+    const adapter = sourceAdapter(source);
     this.controller = new BoardController(api, {
-      snapshot: () => this.snapshot(),
-      reload: async (): Promise<ReloadResult> => this.source.load({ force: true }),
+      snapshot: adapter.snapshot,
+      reload: adapter.reload,
       post: msg => { void panel.webview.postMessage(msg); },
       openUrl: url => { void vscode.env.openExternal(vscode.Uri.parse(url)); },
       pickProject: async num => { await this.source.setActive({ number: num }); },
@@ -129,10 +143,6 @@ export class BoardPanel {
     if (!source.snapshot().data) { void source.load(); }
   }
 
-  private snapshot(): Snapshot {
-    const s = this.source.snapshot();
-    return { model: s.data?.model, generation: s.generation, stale: s.stale, error: s.error };
-  }
 
   private updateTitle(): void {
     const s = this.source.snapshot();
@@ -141,7 +151,7 @@ export class BoardPanel {
 
   private onMessage(msg: any): void {
     if (msg && msg.type === 'rendered') {
-      const ack: RenderedAck = { generation: msg.generation, projectId: msg.projectId, columns: msg.columns, cards: msg.cards };
+      const ack: RenderedAck = { generation: msg.generation, projectId: msg.projectId, columns: msg.columns, cards: msg.cards, theme: msg.theme };
       this.lastRendered = ack;
       for (let i = this.renderWaiters.length - 1; i >= 0; i--) {
         if (this.renderWaiters[i].pred(ack)) { this.renderWaiters[i].resolve(ack); this.renderWaiters.splice(i, 1); }

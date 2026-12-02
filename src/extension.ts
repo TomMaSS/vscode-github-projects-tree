@@ -43,7 +43,13 @@ function readConfig(): Config {
 
 export type ProjectLoader = (projectNumber: number) => Promise<ProjectData>;
 
-export interface LoadResult { ok: boolean; generation?: number; error?: string; superseded?: boolean; }
+export interface LoadResult { ok: boolean; generation?: number; error?: string; superseded?: boolean; notYet?: boolean; }
+
+export interface LoadOptions {
+  force?: boolean;
+  /** Publish only if the fetched data satisfies this (read-after-write check). */
+  accept?: (data: ProjectData) => boolean;
+}
 
 export interface LoadEvent { data?: ProjectData; generation: number; stale: boolean; error?: string; }
 
@@ -129,13 +135,13 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
    * for the same project; `force` always starts a new one (used after writes
    * and project switches) so the result reflects the latest server state.
    */
-  load(opts: { force?: boolean } = {}): Promise<LoadResult> {
+  load(opts: LoadOptions = {}): Promise<LoadResult> {
     const key = this.activeNumber();
-    if (!opts.force && this.inflight && this.inflight.key === key) {
+    if (!opts.force && !opts.accept && this.inflight && this.inflight.key === key) {
       return this.inflight.promise;
     }
     const seq = ++this.seq;
-    const promise = this._load(seq, key).finally(() => {
+    const promise = this._load(seq, key, opts.accept).finally(() => {
       if (this.inflight && this.inflight.seq === seq) { this.inflight = undefined; }
     });
     this.inflight = { seq, key, promise };
@@ -146,11 +152,14 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
     return seq === this.seq && key === this.activeNumber();
   }
 
-  private async _load(seq: number, key: number): Promise<LoadResult> {
-    if (this.view) { this.view.message = 'Loading...'; }
+  private async _load(seq: number, key: number, accept?: (d: ProjectData) => boolean): Promise<LoadResult> {
+    if (this.view && !accept) { this.view.message = 'Loading...'; }
     try {
       const data = await this.loader(key);
       if (!this.isCurrent(seq, key)) { return { ok: false, superseded: true }; }
+      // GitHub reads lag behind writes: data that does not show the write yet
+      // is not published (it would revert the optimistic UI); caller retries.
+      if (accept && !accept(data)) { return { ok: false, notYet: true }; }
       this.data = data;
       this.lastError = undefined;
       this.generation++;

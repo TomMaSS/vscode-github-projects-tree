@@ -96,4 +96,24 @@ suite('Provider load freshness', () => {
     assert.strictEqual(p.getData(), undefined);
     assert.strictEqual(p.snapshot().error, 'no access');
   });
+
+  test('accept=false: data that does not show the write is not published', async () => {
+    const d = deferredLoader();
+    const p = new ProjectsProvider(new MemoryMemento({ 'ghProjects.activeNumber': 1 }), undefined, d.loader);
+    const ok = p.load(); await tick(); d.calls[0].resolve(data(1, 'One')); await ok;
+    const events: LoadEvent[] = [];
+    p.onDidLoad(e => events.push(e));
+    const gen = p.snapshot().generation;
+    const r = p.load({ force: true, accept: x => x.title === 'Two' }); await tick();
+    d.calls[1].resolve(data(1, 'still One'));
+    assert.deepStrictEqual(await r, { ok: false, notYet: true });
+    assert.strictEqual(p.getData()!.title, 'One');
+    assert.strictEqual(p.snapshot().generation, gen);
+    assert.strictEqual(events.length, 0);
+    const r2 = p.load({ force: true, accept: x => x.title === 'Two' }); await tick();
+    d.calls[2].resolve(data(1, 'Two'));
+    assert.strictEqual((await r2).ok, true);
+    assert.strictEqual(events.length, 1);
+  });
 });
+

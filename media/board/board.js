@@ -505,6 +505,17 @@
     renderBoard();
   });
 
+  // ---------- render ack (used by tests; also re-sent on theme change) ----------
+  function postRendered() {
+    vscode.postMessage({
+      type: 'rendered', generation, projectId: model && model.projectId,
+      columns: document.querySelectorAll('.col[data-colsec], .lane-heads .col').length,
+      cards: document.querySelectorAll('.card[data-id]').length,
+      theme: document.body.className
+    });
+  }
+  new MutationObserver(() => postRendered()).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+
   // ---------- host messages ----------
   window.addEventListener('message', ev => {
     const msg = ev.data || {};
@@ -514,7 +525,7 @@
         model = msg.model || null; generation = msg.generation; stale = !!msg.stale; loadError = msg.error || null; unsynced = null;
         if (projectChanged) { selectedId = null; detail = null; editingFieldId = null; closeMenu(); $('#pane').classList.remove('open'); $('#scrim').classList.remove('open'); }
         renderAll();
-        vscode.postMessage({ type: 'rendered', generation, projectId: model && model.projectId, columns: document.querySelectorAll('.col[data-colsec], .lane-heads .col').length, cards: document.querySelectorAll('.card[data-id]').length });
+        postRendered();
         break;
       }
       case 'opResult': {

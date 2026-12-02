@@ -26,7 +26,9 @@ async function main() {
       `--extensions-dir=${path.join(extensionDevelopmentPath, '.vscode-test', 'extensions')}`
     ],
       extensionTestsEnv: {
-        GH_TOKEN: process.env.GH_TOKEN || process.env.GITHUB_TOKEN || ''
+        GH_TOKEN: process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '',
+        // Opt-in: live write test creates and deletes a throwaway project.
+        GH_LIVE_WRITE: process.env.GH_LIVE_WRITE || ''
       }
     });
   } catch (err) {

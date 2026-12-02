@@ -2,7 +2,7 @@
   "name": "gh-projects-tree",
   "displayName": "GitHub Projects Tree",
   "description": "GitHub Projects v2 in VS Code: a GitHub-style board in an editor tab plus a native tree view.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "tommass",
   "license": "MIT",
   "engines": {
