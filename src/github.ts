@@ -40,9 +40,9 @@ export interface ItemDetail {
   title: string;
   url?: string;
   state?: string;
-  body: string;
+  bodyHtml: string;
   author?: string;
-  comments: { author: string; body: string; createdAt: string }[];
+  comments: { author: string; bodyHtml: string; createdAt: string }[];
 }
 
 export async function getToken(): Promise<string> {
@@ -265,15 +265,15 @@ query($id: ID!) {
   node(id: $id) {
     __typename
     ... on Issue {
-      title url state bodyText author { login }
-      comments(last: 30) { nodes { author { login } bodyText createdAt } }
+      title url state bodyHTML author { login }
+      comments(last: 30) { nodes { author { login } bodyHTML createdAt } }
     }
     ... on PullRequest {
-      title url state bodyText author { login }
-      comments(last: 30) { nodes { author { login } bodyText createdAt } }
+      title url state bodyHTML author { login }
+      comments(last: 30) { nodes { author { login } bodyHTML createdAt } }
     }
     ... on DraftIssue {
-      title bodyText creator: creator { login }
+      title bodyHTML creator: creator { login }
     }
   }
 }`;
@@ -283,14 +283,14 @@ export async function fetchItemDetail(token: string, contentId: string): Promise
   const n = data.node || {};
   const comments = ((n.comments && n.comments.nodes) || []).map((c: any) => ({
     author: (c.author && c.author.login) || 'unknown',
-    body: c.bodyText || '',
+    bodyHtml: c.bodyHTML || '',
     createdAt: c.createdAt || ''
   }));
   return {
     title: n.title || '(untitled)',
     url: n.url,
     state: n.state,
-    body: n.bodyText || '',
+    bodyHtml: n.bodyHTML || '',
     author: (n.author && n.author.login) || (n.creator && n.creator.login),
     comments
   };

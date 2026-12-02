@@ -225,11 +225,19 @@ function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+function nonce(): string {
+  let t = '';
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  for (let i = 0; i < 24; i++) { t += chars.charAt(Math.floor(Math.random() * chars.length)); }
+  return t;
+}
+
 function detailHtml(
   data: ProjectData,
   item: ProjectItem,
-  detail: { title: string; url?: string; state?: string; body: string; author?: string; comments: { author: string; body: string; createdAt: string }[] }
+  detail: { title: string; url?: string; state?: string; bodyHtml: string; author?: string; comments: { author: string; bodyHtml: string; createdAt: string }[] }
 ): string {
+  const n = nonce();
   const fields = data.singleSelectFields.map(f => {
     const current = item.singleSelects[f.id] || '';
     const opts = f.options.map(o => {
@@ -241,7 +249,7 @@ function detailHtml(
 
   const comments = detail.comments.length
     ? detail.comments.map(c =>
-        `<div class="comment"><div class="cmeta">@${esc(c.author)} · ${esc(c.createdAt.slice(0, 10))}</div><div class="cbody">${esc(c.body)}</div></div>`
+        `<div class="comment"><div class="cmeta">@${esc(c.author)} · ${esc(c.createdAt.slice(0, 10))}</div><div class="markdown-body">${c.bodyHtml || '<p class="muted">(empty)</p>'}</div></div>`
       ).join('')
     : '<div class="muted">No comments.</div>';
 
@@ -251,36 +259,75 @@ function detailHtml(
 
   return `<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; script-src 'nonce-${n}';">
 <style>
-  body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); padding: 12px 16px; }
-  h1 { font-size: 1.15em; margin: 0 0 6px; }
-  .state { font-size: .75em; border: 1px solid var(--vscode-panel-border); border-radius: 10px; padding: 1px 8px; margin-left: 6px; opacity: .8; }
+  body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 12px 16px; }
+  h1.title { font-size: 1.2em; margin: 0 0 6px; line-height: 1.3; }
+  .state { font-size: .7em; vertical-align: middle; border: 1px solid var(--vscode-panel-border); border-radius: 10px; padding: 1px 8px; margin-left: 6px; opacity: .8; }
   .muted { opacity: .6; }
   .field { margin: 10px 0; }
-  .flabel { font-size: .75em; text-transform: uppercase; letter-spacing: .05em; opacity: .7; margin-bottom: 4px; }
+  .flabel { font-size: .72em; text-transform: uppercase; letter-spacing: .05em; opacity: .7; margin-bottom: 4px; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; }
   .chip { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: 1px solid transparent; border-radius: 12px; padding: 2px 10px; cursor: pointer; font-size: .85em; }
   .chip:hover { border-color: var(--vscode-focusBorder); }
   .chip.active { background: var(--vscode-button-background); color: var(--vscode-button-foreground); font-weight: 600; }
-  .link { background: none; color: var(--vscode-textLink-foreground); border: none; cursor: pointer; padding: 0; font-size: .9em; }
+  .link { background: none; color: var(--vscode-textLink-foreground); border: none; cursor: pointer; padding: 0; font-size: .9em; white-space: nowrap; flex-shrink: 0; }
   hr { border: none; border-top: 1px solid var(--vscode-panel-border); margin: 14px 0; }
-  .body { white-space: pre-wrap; line-height: 1.45; }
+  .row { display:flex; align-items:flex-start; justify-content: space-between; gap: 12px; }
   .comment { border-top: 1px solid var(--vscode-panel-border); padding: 8px 0; }
-  .cmeta { font-size: .78em; opacity: .7; margin-bottom: 3px; }
-  .cbody { white-space: pre-wrap; }
-  .row { display:flex; align-items:center; justify-content: space-between; }
+  .cmeta { font-size: .78em; opacity: .7; margin-bottom: 4px; }
+
+  /* --- GitHub markdown rendering --- */
+  .markdown-body { line-height: 1.55; overflow-wrap: anywhere; }
+  .markdown-body > *:first-child { margin-top: 0; }
+  .markdown-body h1, .markdown-body h2, .markdown-body h3,
+  .markdown-body h4, .markdown-body h5, .markdown-body h6 {
+    margin: 18px 0 8px; line-height: 1.25; font-weight: 600;
+    border-bottom: 1px solid var(--vscode-panel-border); padding-bottom: 3px;
+  }
+  .markdown-body h1 { font-size: 1.35em; }
+  .markdown-body h2 { font-size: 1.2em; }
+  .markdown-body h3 { font-size: 1.05em; border-bottom: none; }
+  .markdown-body h4, .markdown-body h5, .markdown-body h6 { font-size: 1em; border-bottom: none; opacity: .9; }
+  .markdown-body p { margin: 8px 0; }
+  .markdown-body ul, .markdown-body ol { margin: 8px 0; padding-left: 1.6em; }
+  .markdown-body li { margin: 3px 0; }
+  .markdown-body li > p { margin: 2px 0; }
+  .markdown-body a { color: var(--vscode-textLink-foreground); text-decoration: none; }
+  .markdown-body a:hover { text-decoration: underline; }
+  .markdown-body code {
+    font-family: var(--vscode-editor-font-family, monospace); font-size: .9em;
+    background: var(--vscode-textCodeBlock-background, rgba(127,127,127,.18));
+    padding: .15em .4em; border-radius: 4px;
+  }
+  .markdown-body pre {
+    background: var(--vscode-textCodeBlock-background, rgba(127,127,127,.12));
+    border: 1px solid var(--vscode-panel-border); border-radius: 6px;
+    padding: 10px 12px; overflow-x: auto; margin: 10px 0;
+  }
+  .markdown-body pre code { background: none; padding: 0; font-size: .88em; line-height: 1.45; }
+  .markdown-body blockquote {
+    margin: 10px 0; padding: 2px 12px; opacity: .85;
+    border-left: 3px solid var(--vscode-panel-border);
+  }
+  .markdown-body table { border-collapse: collapse; margin: 10px 0; display: block; overflow-x: auto; }
+  .markdown-body th, .markdown-body td { border: 1px solid var(--vscode-panel-border); padding: 5px 10px; }
+  .markdown-body th { background: var(--vscode-textCodeBlock-background, rgba(127,127,127,.12)); }
+  .markdown-body img { max-width: 100%; }
+  .markdown-body hr { margin: 14px 0; }
+  .markdown-body input[type=checkbox] { margin-right: 6px; }
 </style></head>
 <body>
-  <div class="row"><h1>${esc(detail.title)} ${stateBadge}</h1>${openBtn}</div>
+  <div class="row"><h1 class="title">${esc(detail.title)} ${stateBadge}</h1>${openBtn}</div>
   <div class="muted">${item.number ? '#' + item.number + ' · ' : ''}assignees: ${assignees}</div>
   <hr/>
   ${fields}
   <hr/>
-  <div class="body">${esc(detail.body) || '<span class="muted">No description.</span>'}</div>
+  <div class="markdown-body">${detail.bodyHtml || '<p class="muted">No description.</p>'}</div>
   <hr/>
   <div class="flabel">Comments (${detail.comments.length})</div>
   ${comments}
-  <script>
+  <script nonce="${n}">
     const vscode = acquireVsCodeApi();
     document.querySelectorAll('.chip').forEach(b => b.addEventListener('click', () => {
       vscode.postMessage({ type: 'setField', field: b.dataset.field, opt: b.dataset.opt });
@@ -291,55 +338,76 @@ function detailHtml(
 </body></html>`;
 }
 
-async function openDetail(provider: ProjectsProvider, node?: TreeNode): Promise<void> {
-  if (!node || node.kind !== 'item') { return; }
+// The detail panel is a singleton. Its message listener is registered once and
+// always acts on the *currently shown* item, so opening item B never leaves a
+// stale listener that would also mutate item A.
+let detailCurrent: { provider: ProjectsProvider; item: ProjectItem } | undefined;
+let detailSeq = 0;
+
+async function renderDetail(): Promise<void> {
+  if (!detailPanel || !detailCurrent) { return; }
+  const { provider, item } = detailCurrent;
   const data = provider.getData();
   if (!data) { return; }
-  const item = node.item;
+  const seq = ++detailSeq;
+  let detail;
+  try {
+    const token = await getToken();
+    detail = item.contentId
+      ? await fetchItemDetail(token, item.contentId)
+      : { title: item.title, url: item.url, state: item.state, bodyHtml: '', comments: [] };
+  } catch (e: any) {
+    detail = { title: item.title, url: item.url, state: item.state, bodyHtml: `<p class="muted">Failed to load details: ${esc(e.message)}</p>`, comments: [] };
+  }
+  // A newer open/render started while we were fetching: drop this result.
+  if (seq !== detailSeq || !detailPanel) { return; }
+  detailPanel.webview.html = detailHtml(data, item, detail);
+}
+
+async function onDetailMessage(msg: any): Promise<void> {
+  if (!detailCurrent) { return; }
+  const { provider, item } = detailCurrent;
+  if (msg.type === 'open') {
+    if (item.url) { vscode.env.openExternal(vscode.Uri.parse(item.url)); }
+    return;
+  }
+  if (msg.type !== 'setField') { return; }
+  const data = provider.getData();
+  if (!data) { return; }
+  try {
+    const token = await getToken();
+    await setSelect(token, data, item.id, msg.field, msg.opt);
+    await provider.load();
+    // Re-bind to the fresh item object after reload so the panel shows server state.
+    const fresh = provider.getData()?.items.find(i => i.id === item.id);
+    if (fresh && detailCurrent && detailCurrent.item.id === item.id) {
+      detailCurrent = { provider, item: fresh };
+    }
+    await renderDetail();
+    vscode.window.setStatusBarMessage('GH Projects: field updated', 2500);
+  } catch (e: any) {
+    vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
+  }
+}
+
+async function openDetail(provider: ProjectsProvider, node?: TreeNode): Promise<void> {
+  if (!node || node.kind !== 'item') { return; }
+  if (!provider.getData()) { return; }
+  detailCurrent = { provider, item: node.item };
 
   if (!detailPanel) {
     detailPanel = vscode.window.createWebviewPanel(
       'ghProjectsDetail',
-      item.title,
+      node.item.title,
       vscode.ViewColumn.Beside,
       { enableScripts: true, retainContextWhenHidden: true }
     );
-    detailPanel.onDidDispose(() => { detailPanel = undefined; });
+    detailPanel.webview.onDidReceiveMessage(onDetailMessage);
+    detailPanel.onDidDispose(() => { detailPanel = undefined; detailCurrent = undefined; });
   }
-  detailPanel.title = item.title;
-
-  const render = async () => {
-    let detail;
-    try {
-      const token = await getToken();
-      detail = item.contentId
-        ? await fetchItemDetail(token, item.contentId)
-        : { title: item.title, url: item.url, state: item.state, body: '', comments: [] };
-    } catch (e: any) {
-      detail = { title: item.title, url: item.url, state: item.state, body: `Failed to load details: ${e.message}`, comments: [] };
-    }
-    detailPanel!.webview.html = detailHtml(data, item, detail);
-  };
-
-  detailPanel.webview.onDidReceiveMessage(async (msg: any) => {
-    if (msg.type === 'open' && item.url) {
-      vscode.env.openExternal(vscode.Uri.parse(item.url));
-    } else if (msg.type === 'setField') {
-      try {
-        const token = await getToken();
-        await setSelect(token, data, item.id, msg.field, msg.opt);
-        item.singleSelects[msg.field] = msg.opt; // optimistic
-        await render();
-        await provider.load();
-        vscode.window.setStatusBarMessage('GH Projects: field updated', 2500);
-      } catch (e: any) {
-        vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
-      }
-    }
-  });
-
-  detailPanel.reveal(vscode.ViewColumn.Beside);
-  await render();
+  detailPanel.title = node.item.title;
+  detailPanel.reveal(vscode.ViewColumn.Beside, true);
+  await renderDetail();
 }
 
 // ---------- commands ----------
@@ -520,7 +588,12 @@ export function activate(context: vscode.ExtensionContext): any {
   );
 
   provider.load();
-  return { provider };
+  return {
+    provider,
+    // test hooks
+    detailTargetId: () => detailCurrent?.item.id,
+    detailHtmlNow: () => detailPanel?.webview.html
+  };
 }
 
 export function deactivate(): void {}

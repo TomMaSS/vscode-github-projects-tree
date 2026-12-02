@@ -90,4 +90,30 @@ suite('GitHub Projects Tree — live integration (TomMaSS/projects/1)', () => {
     assert.strictEqual(vars.value, field.options[0].id);
     assert.throws(() => buildSelectMutationVars(data, item.id, field.id, '__nope__'), /unknown option/);
   });
+
+  test('detail panel renders GitHub markdown (headings, code) under CSP', async function () {
+    this.timeout(30000);
+    const data = api.provider.getData();
+    const item = data.items.find((i: any) => i.number === 31) || data.items.find((i: any) => i.contentType === 'Issue');
+    assert.ok(item, 'no issue item');
+    await vscode.commands.executeCommand('ghProjects.openDetail', { kind: 'item', item });
+    const html: string = api.detailHtmlNow();
+    assert.ok(html, 'panel has no html');
+    assert.ok(html.includes('Content-Security-Policy'), 'missing CSP');
+    assert.ok(html.includes('class="markdown-body"'), 'missing markdown container');
+    if (item.number === 31) {
+      assert.ok(/<h2[ >]/.test(html), 'markdown headings not rendered');
+      assert.ok(/<pre[ >]/.test(html), 'code blocks not rendered');
+    }
+  });
+
+  test('detail panel always targets the most recently opened item', async function () {
+    this.timeout(30000);
+    const items = api.provider.getData().items;
+    const a = items[0];
+    const b = items[1];
+    await vscode.commands.executeCommand('ghProjects.openDetail', { kind: 'item', item: a });
+    await vscode.commands.executeCommand('ghProjects.openDetail', { kind: 'item', item: b });
+    assert.strictEqual(api.detailTargetId(), b.id, 'panel still bound to previous item');
+  });
 });
