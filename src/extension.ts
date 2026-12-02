@@ -13,7 +13,7 @@ interface ProjectItem {
   typeIcon: string;
 }
 
-interface ProjectData {
+export interface ProjectData {
   projectId: string;
   title: string;
   url: string;
@@ -22,7 +22,7 @@ interface ProjectData {
   items: ProjectItem[];
 }
 
-type TreeNode =
+export type TreeNode =
   | { kind: 'column'; name: string }
   | { kind: 'item'; item: ProjectItem };
 
@@ -73,6 +73,10 @@ mutation($project: ID!, $item: ID!, $field: ID!, $value: String!) {
 }`;
 
 async function getToken(): Promise<string> {
+  const envTok = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+  if (envTok) {
+    return envTok;
+  }
   const session = await vscode.authentication.getSession(
     'github',
     ['repo', 'project'],
@@ -169,9 +173,9 @@ async function loadProject(
   };
 }
 
-const NO_STATUS = 'No Status';
+export const NO_STATUS = 'No Status';
 
-class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
+export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
   private _onDidChangeTreeData = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
 
@@ -257,6 +261,26 @@ class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
   }
 }
 
+export function buildStatusMutationVars(
+  data: ProjectData,
+  itemId: string,
+  optionName: string
+): { project: string; item: string; field: string; value: string } {
+  if (!data.statusFieldId) {
+    throw new Error('project has no Status field');
+  }
+  const option = data.statusOptions.find(o => o.name === optionName);
+  if (!option) {
+    throw new Error(`unknown status option: ${optionName}`);
+  }
+  return {
+    project: data.projectId,
+    item: itemId,
+    field: data.statusFieldId,
+    value: option.id
+  };
+}
+
 async function setStatus(provider: ProjectsProvider, node?: TreeNode): Promise<void> {
   if (!node || node.kind !== 'item') { return; }
   const data = provider.getData();
@@ -269,16 +293,10 @@ async function setStatus(provider: ProjectsProvider, node?: TreeNode): Promise<v
     { placeHolder: `Set status for "${node.item.title}"` }
   );
   if (!pick) { return; }
-  const option = data.statusOptions.find(o => o.name === pick);
-  if (!option) { return; }
   try {
     const token = await getToken();
-    await gql(token, UPDATE_STATUS_MUTATION, {
-      project: data.projectId,
-      item: node.item.id,
-      field: data.statusFieldId,
-      value: option.id
-    });
+    const vars = buildStatusMutationVars(data, node.item.id, pick);
+    await gql(token, UPDATE_STATUS_MUTATION, vars);
     await provider.load();
     vscode.window.setStatusBarMessage(`GH Projects: moved to "${pick}"`, 3000);
   } catch (e: any) {
@@ -286,7 +304,7 @@ async function setStatus(provider: ProjectsProvider, node?: TreeNode): Promise<v
   }
 }
 
-export function activate(context: vscode.ExtensionContext): void {
+export function activate(context: vscode.ExtensionContext): any {
   const provider = new ProjectsProvider();
   const view = vscode.window.createTreeView<TreeNode>('ghProjectsTree', {
     treeDataProvider: provider,
@@ -316,6 +334,8 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   provider.load();
+
+  return { provider, buildStatusMutationVars, NO_STATUS };
 }
 
 export function deactivate(): void {}
