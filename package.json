@@ -1,0 +1,63 @@
+{
+  "name": "gh-projects-tree",
+  "displayName": "GitHub Projects Tree",
+  "description": "View and update a GitHub Projects v2 board in a native VS Code tree view.",
+  "version": "0.0.1",
+  "publisher": "tommass",
+  "license": "MIT",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other", "SCM Providers"],
+  "activationEvents": ["onView:ghProjectsTree"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "ghProjects", "title": "GH Projects", "icon": "media/icon.svg" }
+      ]
+    },
+    "views": {
+      "ghProjects": [
+        { "id": "ghProjectsTree", "name": "Issue Tracker" }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "ghProjectsTree",
+        "contents": "Loading GitHub Project...\nIf nothing appears, sign in to GitHub and check the owner/number in settings.\n[Sign in & Refresh](command:ghProjects.refresh)\n[Open Settings](command:ghProjects.openSettings)"
+      }
+    ],
+    "commands": [
+      { "command": "ghProjects.refresh", "title": "GH Projects: Refresh", "icon": "$(refresh)" },
+      { "command": "ghProjects.setStatus", "title": "GH Projects: Set Status", "icon": "$(arrow-right)" },
+      { "command": "ghProjects.open", "title": "GH Projects: Open in Browser", "icon": "$(link-external)" },
+      { "command": "ghProjects.openSettings", "title": "GH Projects: Open Settings" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "ghProjects.refresh", "when": "view == ghProjectsTree", "group": "navigation" }
+      ],
+      "view/item/context": [
+        { "command": "ghProjects.setStatus", "when": "view == ghProjectsTree && viewItem == ghItem", "group": "inline@1" },
+        { "command": "ghProjects.open", "when": "view == ghProjectsTree && viewItem == ghItem", "group": "inline@2" }
+      ]
+    },
+    "configuration": {
+      "title": "GitHub Projects Tree",
+      "properties": {
+        "ghProjects.owner": { "type": "string", "default": "TomMaSS", "description": "GitHub user or organization login that owns the project." },
+        "ghProjects.projectNumber": { "type": "number", "default": 1, "description": "Project number (the N in /projects/N)." },
+        "ghProjects.ownerType": { "type": "string", "enum": ["user", "org"], "default": "user", "description": "Whether the owner is a user or an organization." }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  }
+}
