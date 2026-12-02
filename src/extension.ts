@@ -19,6 +19,7 @@ const KEY_ACTIVE = 'ghProjects.activeNumber';
 const KEY_GROUP = 'ghProjects.groupBy';
 
 export type TreeNode =
+  | { kind: 'selector' }
   | { kind: 'column'; name: string }
   | { kind: 'item'; item: ProjectItem };
 
@@ -100,7 +101,7 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
       const token = await getToken();
       this.data = await loadProject(token, cfg.owner, this.activeNumber(), cfg.ownerType);
       if (this.view) {
-        this.view.title = this.data.title;
+        this.view.title = 'GH Projects';
         this.view.message = this.filter ? `Filter: "${this.filter}"` : undefined;
       }
     } catch (e: any) {
@@ -179,6 +180,18 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
   // ---- TreeDataProvider ----
 
   getTreeItem(node: TreeNode): vscode.TreeItem {
+    if (node.kind === 'selector') {
+      const ti = new vscode.TreeItem(
+        this.data ? this.data.title : 'Select project…',
+        vscode.TreeItemCollapsibleState.None
+      );
+      ti.iconPath = new vscode.ThemeIcon('chevron-down');
+      ti.description = this.data ? `#${this.data.number}` : undefined;
+      ti.tooltip = 'Switch project';
+      ti.contextValue = 'ghProjectSelector';
+      ti.command = { command: 'ghProjects.selectProject', title: 'Switch project' };
+      return ti;
+    }
     if (node.kind === 'column') {
       const count = this.filtered().filter(i => this.valueOf(i) === node.name).length;
       const ti = new vscode.TreeItem(node.name, vscode.TreeItemCollapsibleState.Expanded);
@@ -204,10 +217,12 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
   }
 
   getChildren(node?: TreeNode): TreeNode[] {
-    if (!this.data) { return []; }
     if (!node) {
-      return this.columns().map(name => ({ kind: 'column', name } as TreeNode));
+      const selector: TreeNode = { kind: 'selector' };
+      if (!this.data) { return [selector]; }
+      return [selector, ...this.columns().map(name => ({ kind: 'column', name } as TreeNode))];
     }
+    if (!this.data) { return []; }
     if (node.kind === 'column') {
       return this.filtered()
         .filter(i => this.valueOf(i) === node.name)

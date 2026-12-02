@@ -116,4 +116,13 @@ suite('GitHub Projects Tree — live integration (TomMaSS/projects/1)', () => {
     await vscode.commands.executeCommand('ghProjects.openDetail', { kind: 'item', item: b });
     assert.strictEqual(api.detailTargetId(), b.id, 'panel still bound to previous item');
   });
+
+  test('first root row is the project selector dropdown', () => {
+    const root = api.provider.getChildren();
+    assert.strictEqual(root[0].kind, 'selector');
+    const ti = api.provider.getTreeItem(root[0]);
+    assert.strictEqual(String(ti.label), api.provider.getData().title);
+    assert.strictEqual(ti.command.command, 'ghProjects.selectProject');
+    assert.ok(root.slice(1).every((n: any) => n.kind === 'column'), 'only columns after selector');
+  });
 });
