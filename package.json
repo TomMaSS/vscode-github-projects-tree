@@ -1,8 +1,8 @@
 {
   "name": "gh-projects-tree",
   "displayName": "GitHub Projects Tree",
-  "description": "View and update a GitHub Projects v2 board in a native VS Code tree view.",
-  "version": "0.2.3",
+  "description": "GitHub Projects v2 in VS Code: a GitHub-style board in an editor tab plus a native tree view.",
+  "version": "0.3.0",
   "publisher": "tommass",
   "license": "MIT",
   "engines": {
@@ -13,7 +13,9 @@
     "SCM Providers"
   ],
   "activationEvents": [
-    "onView:ghProjectsTree"
+    "onView:ghProjectsTree",
+    "onCommand:ghProjects.openBoard",
+    "onWebviewPanel:ghProjectsBoard"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -42,6 +44,12 @@
     ],
     "commands": [
       {
+        "command": "ghProjects.openBoard",
+        "title": "Open Board",
+        "category": "GH Projects",
+        "icon": "$(project)"
+      },
+      {
         "command": "ghProjects.refresh",
         "title": "GH Projects: Refresh",
         "icon": "$(refresh)"
@@ -53,7 +61,7 @@
       },
       {
         "command": "ghProjects.groupBy",
-        "title": "GH Projects: Group By\u2026",
+        "title": "GH Projects: Group By…",
         "icon": "$(group-by-ref-type)"
       },
       {
@@ -72,7 +80,7 @@
       },
       {
         "command": "ghProjects.changeField",
-        "title": "GH Projects: Change Field\u2026",
+        "title": "GH Projects: Change Field…",
         "icon": "$(settings-gear)"
       },
       {
@@ -92,6 +100,11 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "ghProjects.openBoard",
+          "when": "view == ghProjectsTree",
+          "group": "navigation@1"
+        },
         {
           "command": "ghProjects.createIssue",
           "when": "view == ghProjectsTree",
@@ -192,13 +205,14 @@
     }
   },
   "scripts": {
-    "compile": "tsc -p ./",
+    "compile": "node scripts/build-octicons.js && tsc -p ./",
     "watch": "tsc -watch -p ./",
     "vscode:prepublish": "npm run compile",
     "pretest": "npm run compile",
     "test": "node ./out/test/runTest.js"
   },
   "devDependencies": {
+    "@primer/octicons": "^19.43.0",
     "@types/mocha": "^10.0.6",
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.85.0",

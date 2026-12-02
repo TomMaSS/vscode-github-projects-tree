@@ -1,4 +1,7 @@
 import * as vscode from 'vscode';
+import { BoardModel, toBoardModel } from './model';
+import { isValidDate } from './validate';
+export { isValidDate };
 
 const GRAPHQL_ENDPOINT = 'https://api.github.com/graphql';
 
@@ -34,6 +37,8 @@ export interface ProjectData {
   singleSelectFields: SelectField[];
   statusFieldId?: string;
   items: ProjectItem[];
+  /** Board view model built from the same payload (absent in hand-built fixtures). */
+  model?: BoardModel;
 }
 
 export interface ItemDetail {
@@ -110,29 +115,48 @@ query($login: String!, $number: Int!, $cursor: String) {
       number
       title
       url
-      fields(first: 40) {
+      public
+      workflows(first: 50) { nodes { enabled } }
+      fields(first: 50) {
         nodes {
           __typename
-          ... on ProjectV2SingleSelectField { id name options { id name } }
+          ... on ProjectV2FieldCommon { id name dataType }
+          ... on ProjectV2SingleSelectField { options { id name color description } }
         }
       }
-      items(first: 100, after: $cursor) {
+      views(first: 30) {
+        nodes {
+          number name layout filter
+          fields(first: 50) { nodes { ... on ProjectV2FieldCommon { id } } }
+          verticalGroupByFields(first: 1) { nodes { ... on ProjectV2FieldCommon { id } } }
+          groupByFields(first: 1) { nodes { ... on ProjectV2FieldCommon { id } } }
+        }
+      }
+      items(first: 50, after: $cursor) {
         pageInfo { hasNextPage endCursor }
         nodes {
           id
           content {
             __typename
-            ... on Issue { id title number url state assignees(first: 10) { nodes { login } } }
-            ... on PullRequest { id title number url state assignees(first: 10) { nodes { login } } }
-            ... on DraftIssue { id title assignees(first: 10) { nodes { login } } }
+            ... on Issue {
+              id title number url state stateReason repository { name }
+              assignees(first: 10) { nodes { login avatarUrl(size: 48) } }
+              subIssuesSummary { total completed percentCompleted }
+              closedByPullRequestsReferences(first: 5) { nodes { number state isDraft } }
+            }
+            ... on PullRequest {
+              id title number url state isDraft repository { name }
+              assignees(first: 10) { nodes { login avatarUrl(size: 48) } }
+            }
+            ... on DraftIssue { id title assignees(first: 10) { nodes { login avatarUrl(size: 48) } } }
           }
-          fieldValues(first: 40) {
+          fieldValues(first: 50) {
             nodes {
               __typename
-              ... on ProjectV2ItemFieldSingleSelectValue {
-                name
-                field { ... on ProjectV2SingleSelectField { id } }
-              }
+              ... on ProjectV2ItemFieldSingleSelectValue { name optionId field { ... on ProjectV2FieldCommon { id } } }
+              ... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { id } } }
+              ... on ProjectV2ItemFieldDateValue { date field { ... on ProjectV2FieldCommon { id } } }
+              ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { id } } }
             }
           }
         }
@@ -148,41 +172,21 @@ function iconFor(type: string, state?: string): string {
   return 'circle-outline';
 }
 
-export async function loadProject(
-  token: string,
-  login: string,
-  number: number,
-  ownerType: string
-): Promise<ProjectData> {
-  const root = ownerType === 'org' ? 'organization' : 'user';
-  const query = PROJECT_QUERY.replace('OWNER_ROOT', root);
-
-  let cursor: string | null = null;
-  let project: any;
-  const raw: any[] = [];
-  do {
-    const data = await gql(token, query, { login, number, cursor });
-    project = data.owner && data.owner.projectV2;
-    if (!project) {
-      throw new Error(`Project "${login}" #${number} not found or no access.`);
-    }
-    raw.push(...project.items.nodes);
-    cursor = project.items.pageInfo.hasNextPage ? project.items.pageInfo.endCursor : null;
-  } while (cursor);
-
-  const singleSelectFields: SelectField[] = project.fields.nodes
-    .filter((f: any) => f.__typename === 'ProjectV2SingleSelectField')
-    .map((f: any) => ({ id: f.id, name: f.name, options: f.options }));
+/** Legacy tree shape, derived from the same raw payload as the board model. */
+export function toProjectData(project: any): ProjectData {
+  const singleSelectFields: SelectField[] = ((project.fields && project.fields.nodes) || [])
+    .filter((f: any) => f && f.__typename === 'ProjectV2SingleSelectField')
+    .map((f: any) => ({ id: f.id, name: f.name, options: (f.options || []).map((o: any) => ({ id: o.id, name: o.name })) }));
 
   const statusField =
     singleSelectFields.find(f => f.name === 'Status') || singleSelectFields[0];
 
-  const items: ProjectItem[] = raw.map((it: any) => {
+  const items: ProjectItem[] = ((project.items && project.items.nodes) || []).map((it: any) => {
     const c = it.content || {};
     const type = (c.__typename as ProjectItem['contentType']) || 'Unknown';
     const singleSelects: Record<string, string> = {};
-    for (const v of it.fieldValues.nodes) {
-      if (v.__typename === 'ProjectV2ItemFieldSingleSelectValue' && v.field && v.field.id) {
+    for (const v of (it.fieldValues && it.fieldValues.nodes) || []) {
+      if (v && v.__typename === 'ProjectV2ItemFieldSingleSelectValue' && v.field && v.field.id) {
         singleSelects[v.field.id] = v.name;
       }
     }
@@ -210,6 +214,40 @@ export async function loadProject(
     statusFieldId: statusField ? statusField.id : undefined,
     items
   };
+}
+
+/** Fetch all pages of a project; returns the raw `projectV2` with items concatenated. */
+export async function fetchProjectRaw(
+  token: string,
+  login: string,
+  number: number,
+  ownerType: string
+): Promise<any> {
+  const root = ownerType === 'org' ? 'organization' : 'user';
+  const query = PROJECT_QUERY.replace('OWNER_ROOT', root);
+  let cursor: string | null = null;
+  let project: any;
+  const raw: any[] = [];
+  do {
+    const data = await gql(token, query, { login, number, cursor });
+    project = data.owner && data.owner.projectV2;
+    if (!project) {
+      throw new Error(`Project "${login}" #${number} not found or no access.`);
+    }
+    raw.push(...project.items.nodes);
+    cursor = project.items.pageInfo.hasNextPage ? project.items.pageInfo.endCursor : null;
+  } while (cursor);
+  return { ...project, items: { nodes: raw } };
+}
+
+export async function loadProject(
+  token: string,
+  login: string,
+  number: number,
+  ownerType: string
+): Promise<ProjectData> {
+  const project = await fetchProjectRaw(token, login, number, ownerType);
+  return { ...toProjectData(project), model: toBoardModel(project) };
 }
 
 const SET_SELECT_MUTATION = `
@@ -256,8 +294,69 @@ export async function addDraftIssue(
   projectId: string,
   title: string,
   body: string
-): Promise<void> {
-  await gql(token, ADD_DRAFT_MUTATION, { project: projectId, title, body });
+): Promise<string> {
+  const data = await gql(token, ADD_DRAFT_MUTATION, { project: projectId, title, body });
+  return data.addProjectV2DraftIssue.projectItem.id;
+}
+
+const SET_VALUE_MUTATION = `
+mutation($project: ID!, $item: ID!, $field: ID!, $value: ProjectV2FieldValue!) {
+  updateProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field, value: $value }) {
+    projectV2Item { id }
+  }
+}`;
+
+const CLEAR_MUTATION = `
+mutation($project: ID!, $item: ID!, $field: ID!) {
+  clearProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field }) {
+    projectV2Item { id }
+  }
+}`;
+
+const POSITION_MUTATION = `
+mutation($project: ID!, $item: ID!, $after: ID) {
+  updateProjectV2ItemPosition(input: { projectId: $project, itemId: $item, afterId: $after }) {
+    clientMutationId
+  }
+}`;
+
+export interface ValueVars { project: string; item: string; field: string; value: Record<string, unknown>; }
+
+export function buildOptionVars(project: string, item: string, field: string, optionId: string): ValueVars {
+  if (!optionId) { throw new Error('option id required'); }
+  return { project, item, field, value: { singleSelectOptionId: optionId } };
+}
+
+export function buildNumberVars(project: string, item: string, field: string, n: number): ValueVars {
+  if (typeof n !== 'number' || !isFinite(n)) { throw new Error(`invalid number: ${n}`); }
+  return { project, item, field, value: { number: n } };
+}
+
+export function buildDateVars(project: string, item: string, field: string, date: string): ValueVars {
+  if (!isValidDate(date)) { throw new Error(`invalid date: ${date}`); }
+  return { project, item, field, value: { date } };
+}
+
+export function buildClearVars(project: string, item: string, field: string): { project: string; item: string; field: string } {
+  if (!project || !item || !field) { throw new Error('project, item and field are required'); }
+  return { project, item, field };
+}
+
+export function buildPositionVars(project: string, item: string, afterId: string | null): { project: string; item: string; after: string | null } {
+  if (afterId === item) { throw new Error('item cannot be positioned after itself'); }
+  return { project, item, after: afterId };
+}
+
+export async function setFieldValue(token: string, vars: ValueVars): Promise<void> {
+  await gql(token, SET_VALUE_MUTATION, vars);
+}
+
+export async function clearFieldValue(token: string, project: string, item: string, field: string): Promise<void> {
+  await gql(token, CLEAR_MUTATION, buildClearVars(project, item, field));
+}
+
+export async function setPosition(token: string, project: string, item: string, afterId: string | null): Promise<void> {
+  await gql(token, POSITION_MUTATION, buildPositionVars(project, item, afterId));
 }
 
 const ITEM_DETAIL = `

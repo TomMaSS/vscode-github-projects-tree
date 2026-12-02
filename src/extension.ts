@@ -10,6 +10,9 @@ import {
   addDraftIssue,
   fetchItemDetail
 } from './github';
+import { resolveGroupBy } from './board';
+import { BoardPanel, BoardSource, githubBoardApi } from './boardPanel';
+import type { BoardApi } from './boardController';
 
 const GROUP_ASSIGNEE = '__assignee__';
 const NO_VALUE = (field: string) => `No ${field}`;
@@ -38,17 +41,40 @@ function readConfig(): Config {
   };
 }
 
+export type ProjectLoader = (projectNumber: number) => Promise<ProjectData>;
+
+export interface LoadResult { ok: boolean; generation?: number; error?: string; superseded?: boolean; }
+
+export interface LoadEvent { data?: ProjectData; generation: number; stale: boolean; error?: string; }
+
+const defaultLoader: ProjectLoader = async (projectNumber: number) => {
+  const cfg = readConfig();
+  const token = await getToken();
+  return loadProject(token, cfg.owner, projectNumber, cfg.ownerType);
+};
+
 export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
   private _onDidChangeTreeData = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
 
   private data?: ProjectData;
-  private inflight?: Promise<void>;
   private filter = '';
+
+  // Load freshness: every request gets a sequence number and the project
+  // number it was issued for. Only the latest request for the currently
+  // active project may publish its result.
+  private seq = 0;
+  private inflight?: { seq: number; key: number; promise: Promise<LoadResult> };
+  private generation = 0;
+  private lastError?: string;
+
+  private _onDidLoad = new vscode.EventEmitter<LoadEvent>();
+  readonly onDidLoad = this._onDidLoad.event;
 
   constructor(
     private readonly state: vscode.Memento,
-    private view?: vscode.TreeView<TreeNode>
+    private view?: vscode.TreeView<TreeNode>,
+    private readonly loader: ProjectLoader = defaultLoader
   ) {}
 
   setView(view: vscode.TreeView<TreeNode>): void {
@@ -59,10 +85,20 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
     return this.data;
   }
 
+  /** Current snapshot for the board: data, generation and staleness. */
+  snapshot(): LoadEvent {
+    return {
+      data: this.data,
+      generation: this.generation,
+      stale: !!this.lastError && !!this.data,
+      error: this.lastError
+    };
+  }
+
   getGroupBy(): string {
     const saved = this.state.get<string>(KEY_GROUP);
-    if (saved) { return saved; }
-    return this.data?.statusFieldId || '';
+    if (!this.data) { return saved || ''; }
+    return resolveGroupBy(this.data, saved);
   }
 
   async setGroupBy(value: string): Promise<void> {
@@ -83,34 +119,63 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
     return typeof saved === 'number' ? saved : readConfig().projectNumber;
   }
 
-  async setActive(ref: ProjectRef): Promise<void> {
+  async setActive(ref: { number: number }): Promise<LoadResult> {
     await this.state.update(KEY_ACTIVE, ref.number);
-    await this.load();
+    return this.load({ force: true });
   }
 
-  load(): Promise<void> {
-    if (this.inflight) { return this.inflight; }
-    this.inflight = this._load().finally(() => { this.inflight = undefined; });
-    return this.inflight;
+  /**
+   * Load the active project. Without `force` a call joins a running request
+   * for the same project; `force` always starts a new one (used after writes
+   * and project switches) so the result reflects the latest server state.
+   */
+  load(opts: { force?: boolean } = {}): Promise<LoadResult> {
+    const key = this.activeNumber();
+    if (!opts.force && this.inflight && this.inflight.key === key) {
+      return this.inflight.promise;
+    }
+    const seq = ++this.seq;
+    const promise = this._load(seq, key).finally(() => {
+      if (this.inflight && this.inflight.seq === seq) { this.inflight = undefined; }
+    });
+    this.inflight = { seq, key, promise };
+    return promise;
   }
 
-  private async _load(): Promise<void> {
+  private isCurrent(seq: number, key: number): boolean {
+    return seq === this.seq && key === this.activeNumber();
+  }
+
+  private async _load(seq: number, key: number): Promise<LoadResult> {
     if (this.view) { this.view.message = 'Loading...'; }
     try {
-      const cfg = readConfig();
-      const token = await getToken();
-      this.data = await loadProject(token, cfg.owner, this.activeNumber(), cfg.ownerType);
+      const data = await this.loader(key);
+      if (!this.isCurrent(seq, key)) { return { ok: false, superseded: true }; }
+      this.data = data;
+      this.lastError = undefined;
+      this.generation++;
       if (this.view) {
         this.view.title = 'GH Projects';
         this.view.message = this.filter ? `Filter: "${this.filter}"` : undefined;
       }
+      this.publish();
+      return { ok: true, generation: this.generation };
     } catch (e: any) {
-      this.data = undefined;
+      if (!this.isCurrent(seq, key)) { return { ok: false, superseded: true, error: e.message }; }
+      this.lastError = e.message;
+      // Keep the last good data only if it belongs to the requested project.
+      if (this.data && this.data.number !== key) { this.data = undefined; }
+      this.generation++;
       if (this.view) { this.view.message = `Error: ${e.message}`; }
       vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
-    } finally {
-      this._onDidChangeTreeData.fire();
+      this.publish();
+      return { ok: false, error: e.message };
     }
+  }
+
+  private publish(): void {
+    this._onDidChangeTreeData.fire();
+    this._onDidLoad.fire(this.snapshot());
   }
 
   // ---- grouping helpers ----
@@ -392,7 +457,7 @@ async function onDetailMessage(msg: any): Promise<void> {
   try {
     const token = await getToken();
     await setSelect(token, data, item.id, msg.field, msg.opt);
-    await provider.load();
+    await provider.load({ force: true });
     // Re-bind to the fresh item object after reload so the panel shows server state.
     const fresh = provider.getData()?.items.find(i => i.id === item.id);
     if (fresh && detailCurrent && detailCurrent.item.id === item.id) {
@@ -486,7 +551,7 @@ async function changeField(provider: ProjectsProvider, node?: TreeNode): Promise
   try {
     const token = await getToken();
     await setSelect(token, data, node.item.id, field.id, optPick);
-    await provider.load();
+    await provider.load({ force: true });
     vscode.window.setStatusBarMessage(`GH Projects: ${field.name} → ${optPick}`, 2500);
   } catch (e: any) {
     vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
@@ -506,7 +571,7 @@ async function setStatusQuick(provider: ProjectsProvider, node?: TreeNode): Prom
   try {
     const token = await getToken();
     await setSelect(token, data, node.item.id, field.id, pick);
-    await provider.load();
+    await provider.load({ force: true });
     vscode.window.setStatusBarMessage(`GH Projects: moved to "${pick}"`, 2500);
   } catch (e: any) {
     vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
@@ -564,15 +629,23 @@ async function createIssue(provider: ProjectsProvider): Promise<void> {
   try {
     const token = await getToken();
     await addDraftIssue(token, data.projectId, title, body || '');
-    await provider.load();
+    await provider.load({ force: true });
     vscode.window.showInformationMessage(`GH Projects: created "${title}"`);
   } catch (e: any) {
     vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
   }
 }
 
+async function listOwnerProjects(): Promise<{ number: number; title: string }[]> {
+  const cfg = readConfig();
+  const token = await getToken();
+  return listProjects(token, cfg.owner, cfg.ownerType);
+}
+
 export function activate(context: vscode.ExtensionContext): any {
   const provider = new ProjectsProvider(context.globalState);
+  const openBoard = (source: BoardSource = provider, api: BoardApi = githubBoardApi()) =>
+    BoardPanel.show(context.extensionUri, source, api, listOwnerProjects);
   const view = vscode.window.createTreeView<TreeNode>('ghProjectsTree', {
     treeDataProvider: provider,
     showCollapseAll: true
@@ -581,7 +654,8 @@ export function activate(context: vscode.ExtensionContext): any {
 
   context.subscriptions.push(
     view,
-    vscode.commands.registerCommand('ghProjects.refresh', () => provider.load()),
+    vscode.commands.registerCommand('ghProjects.openBoard', () => { openBoard(); }),
+    vscode.commands.registerCommand('ghProjects.refresh', () => provider.load({ force: true })),
     vscode.commands.registerCommand('ghProjects.selectProject', () => selectProject(provider)),
     vscode.commands.registerCommand('ghProjects.groupBy', () => chooseGroupBy(provider)),
     vscode.commands.registerCommand('ghProjects.filter', () => filterBoard(provider)),
@@ -598,7 +672,7 @@ export function activate(context: vscode.ExtensionContext): any {
       vscode.commands.executeCommand('workbench.action.openSettings', 'ghProjects')
     ),
     vscode.workspace.onDidChangeConfiguration(e => {
-      if (e.affectsConfiguration('ghProjects')) { provider.load(); }
+      if (e.affectsConfiguration('ghProjects')) { provider.load({ force: true }); }
     })
   );
 
@@ -607,7 +681,10 @@ export function activate(context: vscode.ExtensionContext): any {
     provider,
     // test hooks
     detailTargetId: () => detailCurrent?.item.id,
-    detailHtmlNow: () => detailPanel?.webview.html
+    detailHtmlNow: () => detailPanel?.webview.html,
+    openBoard,
+    boardPanel: () => BoardPanel.current,
+    ProjectsProvider
   };
 }
 

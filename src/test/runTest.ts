@@ -19,7 +19,12 @@ async function main() {
       vscodeExecutablePath: installedVSCode(),
       extensionDevelopmentPath,
       extensionTestsPath,
-      launchArgs: ['--disable-extensions'],
+      launchArgs: [
+      '--disable-extensions',
+      // Isolated profile: tests must not share globalState with the installed extension.
+      `--user-data-dir=${path.join(extensionDevelopmentPath, '.vscode-test', 'user-data')}`,
+      `--extensions-dir=${path.join(extensionDevelopmentPath, '.vscode-test', 'extensions')}`
+    ],
       extensionTestsEnv: {
         GH_TOKEN: process.env.GH_TOKEN || process.env.GITHUB_TOKEN || ''
       }

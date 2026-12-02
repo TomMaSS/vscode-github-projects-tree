@@ -2,3 +2,5 @@ node_modules/
 out/
 *.vsix
 .vscode-test/
+# Mockups embed private issue text; never commit them.
+docs/mockups/*.html

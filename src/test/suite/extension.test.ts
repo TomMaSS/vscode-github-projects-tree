@@ -1,6 +1,10 @@
 import * as assert from 'assert';
 import * as vscode from 'vscode';
-import { buildSelectMutationVars } from '../../github';
+import {
+  buildSelectMutationVars, buildNumberVars, buildDateVars, buildClearVars, buildPositionVars, buildOptionVars,
+  fetchProjectRaw, gql, getToken
+} from '../../github';
+import { toBoardModel, boardViews } from '../../model';
 
 const EXT_ID = 'tommass.gh-projects-tree';
 
@@ -21,7 +25,7 @@ suite('GitHub Projects Tree — live integration (TomMaSS/projects/1)', () => {
     for (const c of [
       'ghProjects.refresh', 'ghProjects.selectProject', 'ghProjects.groupBy',
       'ghProjects.filter', 'ghProjects.createIssue', 'ghProjects.changeField',
-      'ghProjects.setStatus', 'ghProjects.openDetail', 'ghProjects.open'
+      'ghProjects.setStatus', 'ghProjects.openDetail', 'ghProjects.open', 'ghProjects.openBoard'
     ]) {
       assert.ok(cmds.includes(c), `missing command ${c}`);
     }
@@ -125,4 +129,34 @@ suite('GitHub Projects Tree — live integration (TomMaSS/projects/1)', () => {
     assert.strictEqual(ti.command.command, 'ghProjects.selectProject');
     assert.ok(root.slice(1).every((n: any) => n.kind === 'column'), 'only columns after selector');
   });
+
+  test('mutation var builders validate input', () => {
+    assert.deepStrictEqual(buildOptionVars('P', 'I', 'F', 'O'), { project: 'P', item: 'I', field: 'F', value: { singleSelectOptionId: 'O' } });
+    assert.deepStrictEqual(buildNumberVars('P', 'I', 'F', 0).value, { number: 0 });
+    assert.throws(() => buildNumberVars('P', 'I', 'F', NaN));
+    assert.deepStrictEqual(buildDateVars('P', 'I', 'F', '2026-12-31').value, { date: '2026-12-31' });
+    assert.throws(() => buildDateVars('P', 'I', 'F', '2026-13-01'));
+    assert.deepStrictEqual(buildClearVars('P', 'I', 'F'), { project: 'P', item: 'I', field: 'F' });
+    assert.throws(() => buildClearVars('P', '', 'F'));
+    assert.deepStrictEqual(buildPositionVars('P', 'I', null), { project: 'P', item: 'I', after: null });
+    assert.deepStrictEqual(buildPositionVars('P', 'I', 'J'), { project: 'P', item: 'I', after: 'J' });
+    assert.throws(() => buildPositionVars('P', 'I', 'I'));
+  });
+
+  test('live read-only: project #5 loads every page, board views and option colours', async function () {
+    this.timeout(120000);
+    const token = await getToken();
+    const raw = await fetchProjectRaw(token, 'TomMaSS', 5, 'user');
+    const count = await gql(token, 'query { user(login: "TomMaSS") { projectV2(number: 5) { items { totalCount } } } }', {});
+    const total = count.user.projectV2.items.totalCount;
+    assert.ok(total > 100, 'needs more than two pages to be a pagination test');
+    assert.strictEqual(raw.items.nodes.length, total, 'every page fetched');
+    const m = toBoardModel(raw);
+    const bv = boardViews(m);
+    assert.ok(bv.length >= 1, 'at least one board view');
+    assert.ok(bv.every(v => !!v.colFieldId));
+    const status = m.fields.find(f => f.name === 'Status')!;
+    assert.ok(status.options!.length > 0 && status.options!.every(o => !!o.color));
+  });
 });
+

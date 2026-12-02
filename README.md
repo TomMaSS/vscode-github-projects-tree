@@ -6,6 +6,32 @@ edit items in a side panel — no round-trip to the browser.
 
 ## Features
 
+### Board (editor tab)
+
+Run **GH Projects: Open Board** (or the project icon in the sidebar title) to
+open the project as a board that looks like GitHub Projects (Primer design).
+Light/dark follows your VS Code theme.
+
+- **All project views as tabs.** Board views work, including swimlanes
+  (`Group by` in the GitHub view). Table and Roadmap tabs are shown but open
+  on GitHub for now.
+- **Drag and drop** between columns and swimlanes, and reorder inside a column.
+  Writes the column/lane field and the item position back to GitHub.
+- **Cards** show repo `#number`, state icon, assignee avatars, linked PRs,
+  sub-issue progress and the view's fields (single-select labels, numbers,
+  dates). Column headers show the item count and number-field sums.
+- **Filter** with GitHub syntax: `status:"In review"`, `-priority:p0`,
+  `no:size`, `assignee:alice`, `is:draft`, `repo:name`, free text.
+- **Item panel** — body and comments, and editors for every single-select,
+  number and date field (with Clear).
+- **+ Add item** creates a draft issue straight in the column (and lane).
+- **Project dropdown** on the board title switches projects.
+- Writes are optimistic and run one at a time. If a multi-step change only
+  partly succeeds, the board says exactly what was saved and reloads from the
+  server; it never pretends a rollback happened.
+
+### Sidebar tree
+
 - **Native TreeView** in its own activity-bar container.
 - **Group by any field** — Status, Priority, Size, or Assignee. Switch live
   from the view title bar. Each column shows a count.
@@ -62,13 +88,17 @@ tree rendering, and the mutation payload builder.
 ## Package / install locally
 
 ```bash
-npx @vscode/vsce package          # produces gh-projects-tree-0.2.0.vsix
-code --install-extension gh-projects-tree-0.2.0.vsix
+npx @vscode/vsce package          # produces gh-projects-tree-<version>.vsix
+code --install-extension gh-projects-tree-<version>.vsix
 ```
+
+`docs/` (design mockups with real issue text) is excluded from both git and the
+VSIX; check with `npx @vscode/vsce ls` before publishing.
 
 ## Roadmap
 
-- Webview **kanban** with drag-and-drop between columns.
+- Table and Roadmap layouts in the board tab.
+- Column limits (not exposed by the GitHub API yet).
 - Edit issue body / add comments from the panel.
 - Convert a draft issue into a repo issue; set assignees from the panel.
 - Saved views and per-field filters.
@@ -76,3 +106,6 @@ code --install-extension gh-projects-tree-0.2.0.vsix
 ## License
 
 MIT.
+
+Icons: [Octicons](https://github.com/primer/octicons) by GitHub, MIT license,
+bundled into `media/board/octicons.js` by `scripts/build-octicons.js`.

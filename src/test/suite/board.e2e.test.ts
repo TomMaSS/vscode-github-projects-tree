@@ -1,0 +1,56 @@
+import * as assert from 'assert';
+import * as vscode from 'vscode';
+import { toProjectData, ProjectData } from '../../github';
+import { toBoardModel } from '../../model';
+import type { BoardApi } from '../../boardController';
+import { rawProject } from '../fixtures/project';
+
+const EXT_ID = 'tommass.gh-projects-tree';
+
+suite('Board webview end-to-end (synthetic data)', () => {
+  test('webview renders the model and re-renders on new data', async function () {
+    this.timeout(60000);
+    const ext = vscode.extensions.getExtension(EXT_ID)!;
+    const api = await ext.activate();
+    const emitter = new vscode.EventEmitter<unknown>();
+    const raw = rawProject();
+    let current: ProjectData = { ...toProjectData(raw), model: toBoardModel(raw) };
+    let generation = 1;
+    const source = {
+      snapshot: () => ({ data: current, generation, stale: false }),
+      load: async () => ({ ok: true }),
+      onDidLoad: emitter.event,
+      setActive: async () => undefined
+    };
+    const fakeApi: BoardApi = {
+      setOption: async () => {}, setNumber: async () => {}, setDate: async () => {}, clear: async () => {},
+      setPosition: async () => {}, addDraft: async () => 'X', detail: async () => ({ title: '', bodyHtml: '', comments: [] })
+    };
+    const existing = api.boardPanel();
+    if (existing) { existing.panel.dispose(); }
+    const panel = api.openBoard(source, fakeApi);
+    try {
+      const first = await panel.waitRendered((a: any) => a.projectId === 'PVT_TEST' && a.generation === 1);
+      assert.strictEqual(first.cards, 5, 'all 5 accessible items rendered as cards');
+      assert.strictEqual(first.columns, 4, 'Todo, Doing, Done + No Status');
+      assert.strictEqual(panel.panel.title, 'Board — Test project');
+
+      const raw2 = rawProject();
+      raw2.items.nodes = raw2.items.nodes.filter((n: any) => n.id !== 'I4');
+      current = { ...toProjectData(raw2), model: toBoardModel(raw2) };
+      generation = 2;
+      emitter.fire(undefined);
+      const second = await panel.waitRendered((a: any) => a.generation === 2);
+      assert.strictEqual(second.cards, 4);
+      assert.strictEqual(second.columns, 3, 'No Status disappears when every item has a status');
+
+      const html = panel.panel.webview.html;
+      assert.ok(/script-src 'nonce-[A-Za-z0-9]{32}'/.test(html), 'nonce CSP');
+      assert.ok(!/unsafe-inline/.test(html), 'no unsafe-inline');
+      assert.strictEqual((html.match(/<script nonce=/g) || []).length, 3);
+    } finally {
+      panel.panel.dispose();
+      emitter.dispose();
+    }
+  });
+});
