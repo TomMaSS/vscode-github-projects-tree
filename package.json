@@ -2,7 +2,7 @@
   "name": "gh-projects-tree",
   "displayName": "GitHub Projects Tree",
   "description": "View and update a GitHub Projects v2 board in a native VS Code tree view.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "tommass",
   "license": "MIT",
   "engines": {
@@ -93,22 +93,22 @@
     "menus": {
       "view/title": [
         {
-          "command": "ghProjects.createIssue",
+          "command": "ghProjects.selectProject",
           "when": "view == ghProjectsTree",
           "group": "navigation@1"
         },
         {
-          "command": "ghProjects.filter",
+          "command": "ghProjects.createIssue",
           "when": "view == ghProjectsTree",
           "group": "navigation@2"
         },
         {
-          "command": "ghProjects.groupBy",
+          "command": "ghProjects.filter",
           "when": "view == ghProjectsTree",
           "group": "navigation@3"
         },
         {
-          "command": "ghProjects.selectProject",
+          "command": "ghProjects.groupBy",
           "when": "view == ghProjectsTree",
           "group": "navigation@4"
         },

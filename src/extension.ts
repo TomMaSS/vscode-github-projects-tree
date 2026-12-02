@@ -77,7 +77,7 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
     }
   }
 
-  private activeNumber(): number {
+  activeNumber(): number {
     const saved = this.state.get<number>(KEY_ACTIVE);
     return typeof saved === 'number' ? saved : readConfig().projectNumber;
   }
@@ -100,7 +100,7 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
       const token = await getToken();
       this.data = await loadProject(token, cfg.owner, this.activeNumber(), cfg.ownerType);
       if (this.view) {
-        this.view.title = `Projects: ${this.data.title}`;
+        this.view.title = this.data.title;
         this.view.message = this.filter ? `Filter: "${this.filter}"` : undefined;
       }
     } catch (e: any) {
@@ -353,10 +353,16 @@ async function selectProject(provider: ProjectsProvider): Promise<void> {
       vscode.window.showInformationMessage('GH Projects: no open projects for this owner.');
       return;
     }
-    const pick = await vscode.window.showQuickPick(
-      projects.map(p => ({ label: `#${p.number} ${p.title}`, ref: p })),
-      { placeHolder: 'Select active project' }
-    );
+    const current = provider.activeNumber();
+    const items = projects.map(p => ({
+      label: `${p.number === current ? '$(check) ' : ''}${p.title}`,
+      description: `#${p.number}`,
+      ref: p
+    }));
+    const pick = await vscode.window.showQuickPick(items, {
+      placeHolder: 'Switch project — pick from all available',
+      matchOnDescription: true
+    });
     if (pick) { await provider.setActive((pick as any).ref); }
   } catch (e: any) {
     vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
