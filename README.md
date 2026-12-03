@@ -20,9 +20,63 @@ Drag cards, edit fields, read issues and add drafts without switching to the bro
 
 <sub>A demo project with sample data. The board follows your VS Code theme, light or dark.</sub>
 
+<br><br>
+
+<a href="https://github.com/TomMaSS/vscode-github-projects-tree/releases/latest/download/projects-board-for-github.vsix"><img src="https://img.shields.io/badge/Download-latest%20version-2ea043?style=for-the-badge&logo=github" alt="Download the latest version"></a>
+
+<sub>Then follow the <a href="#how-to-install">3 install steps</a> below. No technical skills needed.</sub>
+
 </div>
 
 ---
+
+## How to install
+
+You need **VS Code** (free, [download here](https://code.visualstudio.com/download))
+and a **GitHub account** with access to your team's project. Cursor and Windsurf
+work the same way.
+
+**1. Download the extension**
+
+Click **[Download](https://github.com/TomMaSS/vscode-github-projects-tree/releases/latest/download/projects-board-for-github.vsix)**.
+Your browser saves a file named `projects-board-for-github.vsix`, usually to the
+*Downloads* folder.
+
+**2. Drag it into VS Code**
+
+1. Open VS Code.
+2. Open the **Extensions** panel: click the icon with four squares on the left
+   edge, or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>
+   (<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> on a Mac).
+3. Drag the downloaded file from *Downloads* into that panel and drop it.
+
+If dragging does not work: in the Extensions panel click **`···`** at the top →
+**Install from VSIX…** → pick the downloaded file.
+
+When VS Code says the extension is installed, the **GH Projects** icon (three
+columns) appears on the left edge.
+
+**3. Sign in and open your board**
+
+1. Click the **GH Projects** icon on the left edge, then click **Select project…**.
+2. The first time, VS Code asks to sign in with GitHub. Click **Allow**, then
+   **Continue** in the browser that opens, and return to VS Code.
+3. Pick your project from the list. It shows your own projects and the projects
+   of your organizations.
+4. Click the board icon at the top of the GH Projects panel. The board opens in a tab.
+
+That's it. VS Code remembers the project; next time just click the icon.
+
+**Updating:** download the file again from the same link and drag it in the
+same way. Your project choice is kept.
+
+**Something went wrong?**
+
+| What you see | What to do |
+|---|---|
+| Your project is not in the list | Ask a project admin to give your GitHub account access to it. If the project belongs to an organization, the organization may need to approve the "Visual Studio Code" app: ask your GitHub admin. |
+| "Sign in" keeps coming back | Close VS Code completely, open it again and sign in once more. |
+| The file opens as text instead of installing | Use **Install from VSIX…** from step 2. |
 
 ## Why
 
@@ -97,40 +151,6 @@ Column headers show the item count and the total of every number field.
 </tr>
 </table>
 
-## Install
-
-**From a release (no build tools needed):**
-
-1. Download `projects-board-for-github-<version>.vsix` from the
-   [latest release](https://github.com/TomMaSS/vscode-github-projects-tree/releases/latest).
-2. Drag the file into the VS Code window and confirm the install.
-   (Or: Extensions view → `···` menu → **Install from VSIX…**)
-
-Works the same in Cursor, Windsurf and VSCodium.
-
-A Visual Studio Marketplace listing, with one-click install and automatic updates, is coming.
-
-**From source:**
-
-```bash
-git clone https://github.com/TomMaSS/vscode-github-projects-tree.git
-cd vscode-github-projects-tree
-npm install
-npx @vscode/vsce package            # compiles and builds projects-board-for-github-<version>.vsix
-code --install-extension projects-board-for-github-*.vsix
-```
-
-## Getting started
-
-No setup is needed.
-
-1. Click the **GH Projects** icon in the activity bar. VS Code asks you to sign
-   in to GitHub; approve the request.
-2. Pick a project. The list shows your own projects and the projects of every
-   organization you belong to.
-3. Click the project icon in the view title bar, or run
-   **GH Projects: Open Board**, to open the board.
-
 ## Configuration
 
 | Setting | Default | Meaning |
@@ -184,8 +204,11 @@ what GitHub actually stored:
 ## Development
 
 ```bash
+git clone https://github.com/TomMaSS/vscode-github-projects-tree.git
+cd vscode-github-projects-tree
 npm install
 npm run compile          # generates the Octicons bundle, then compiles the TypeScript
+npx @vscode/vsce package # builds projects-board-for-github-<version>.vsix
 ```
 
 Open the folder in VS Code and press **F5** to start an Extension Development Host.

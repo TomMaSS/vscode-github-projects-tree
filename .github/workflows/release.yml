@@ -73,15 +73,19 @@ jobs:
           cat >> notes.md <<'EOF'
 
           ### Install
-          Download the `.vsix` below and drag it into the VS Code window
-          (or Extensions view → `···` → **Install from VSIX…**).
+          Download `projects-board-for-github.vsix` below and drag it into the
+          Extensions panel of VS Code (or Extensions → `···` → **Install from VSIX…**).
+          Step-by-step guide: [How to install](https://github.com/TomMaSS/vscode-github-projects-tree#how-to-install).
           EOF
 
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" "${{ needs.package.outputs.vsix }}" \
+          # Same file under a fixed name, so README can link to
+          # releases/latest/download/projects-board-for-github.vsix
+          cp "${{ needs.package.outputs.vsix }}" projects-board-for-github.vsix
+          gh release create "${GITHUB_REF_NAME}" "${{ needs.package.outputs.vsix }}" projects-board-for-github.vsix \
             --title "${GITHUB_REF_NAME}" --notes-file notes.md --verify-tag
 
   marketplace:
