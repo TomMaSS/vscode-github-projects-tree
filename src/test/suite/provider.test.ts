@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import * as vscode from 'vscode';
-import { ProjectsProvider, LoadEvent } from '../../extension';
+import { ProjectsProvider, LoadEvent, NO_PROJECT } from '../../extension';
 import { ProjectData, toProjectData } from '../../github';
 import { toBoardModel } from '../../model';
 import { rawProject } from '../fixtures/project';
@@ -115,5 +115,31 @@ suite('Provider load freshness', () => {
     assert.strictEqual((await r2).ok, true);
     assert.strictEqual(events.length, 1);
   });
-});
 
+  test('fresh install (no project chosen) loads nothing and asks to pick one', async () => {
+    const d = deferredLoader();
+    const p = new ProjectsProvider(new MemoryMemento(), undefined, d.loader);
+    const r = await p.load();
+    assert.strictEqual(d.calls.length, 0, 'no API call without a project');
+    assert.deepStrictEqual(r, { ok: false, error: NO_PROJECT });
+    assert.strictEqual(p.snapshot().error, NO_PROJECT);
+    assert.deepStrictEqual(p.getChildren().map(n => n.kind), ['selector']);
+  });
+
+  test('switching to the same number of another owner drops the old result', async () => {
+    const calls: { n: number; owner?: string; resolve: (d: ProjectData) => void }[] = [];
+    const loader = (n: number, owner?: { login: string }) =>
+      new Promise<ProjectData>(resolve => calls.push({ n, owner: owner && owner.login, resolve }));
+    const p = new ProjectsProvider(new MemoryMemento({
+      'ghProjects.activeNumber': 1, 'ghProjects.activeOwner': { login: 'alice', type: 'user' }
+    }), undefined, loader);
+    const first = p.load(); await tick();
+    const second = p.setActive({ number: 1, owner: { login: 'acme', type: 'org' } }); await tick();
+    assert.deepStrictEqual(calls.map(c => c.owner), ['alice', 'acme']);
+    calls[0].resolve(data(1, 'Alice board'));
+    assert.strictEqual((await first).superseded, true);
+    calls[1].resolve(data(1, 'Acme board'));
+    assert.strictEqual((await second).ok, true);
+    assert.strictEqual(p.getData()!.title, 'Acme board');
+  });
+});

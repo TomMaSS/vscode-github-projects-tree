@@ -3,7 +3,11 @@ import {
   ProjectData,
   ProjectItem,
   ProjectRef,
+  OwnerRef,
+  OwnedProjectRef,
   getToken,
+  getViewerLogin,
+  listAccessibleProjects,
   listProjects,
   loadProject,
   setSelect,
@@ -19,6 +23,7 @@ const NO_VALUE = (field: string) => `No ${field}`;
 const UNASSIGNED = 'Unassigned';
 
 const KEY_ACTIVE = 'ghProjects.activeNumber';
+const KEY_OWNER = 'ghProjects.activeOwner';
 const KEY_GROUP = 'ghProjects.groupBy';
 
 export type TreeNode =
@@ -35,13 +40,22 @@ interface Config {
 function readConfig(): Config {
   const cfg = vscode.workspace.getConfiguration('ghProjects');
   return {
-    owner: cfg.get<string>('owner', 'TomMaSS'),
-    projectNumber: cfg.get<number>('projectNumber', 1),
+    owner: (cfg.get<string>('owner', '') || '').trim(),
+    projectNumber: cfg.get<number>('projectNumber', 0),
     ownerType: cfg.get<string>('ownerType', 'user')
   };
 }
 
-export type ProjectLoader = (projectNumber: number) => Promise<ProjectData>;
+export type ProjectLoader = (projectNumber: number, owner?: OwnerRef) => Promise<ProjectData>;
+
+let viewerLogin: string | undefined;
+
+/** Owner to use: the configured one, else the one picked in the switcher, else the signed-in user. */
+async function resolveOwner(token: string, picked?: OwnerRef): Promise<OwnerRef> {
+  if (picked) { return picked; }
+  if (!viewerLogin) { viewerLogin = await getViewerLogin(token); }
+  return { login: viewerLogin, type: 'user' };
+}
 
 export interface LoadResult { ok: boolean; generation?: number; error?: string; superseded?: boolean; notYet?: boolean; }
 
@@ -53,11 +67,14 @@ export interface LoadOptions {
 
 export interface LoadEvent { data?: ProjectData; generation: number; stale: boolean; error?: string; }
 
-const defaultLoader: ProjectLoader = async (projectNumber: number) => {
-  const cfg = readConfig();
+const defaultLoader: ProjectLoader = async (projectNumber: number, owner?: OwnerRef) => {
   const token = await getToken();
-  return loadProject(token, cfg.owner, projectNumber, cfg.ownerType);
+  const o = await resolveOwner(token, owner);
+  return loadProject(token, o.login, projectNumber, o.type);
 };
+
+/** No project chosen yet (fresh install with no `projectNumber` setting). */
+export const NO_PROJECT = 'Select a project to start';
 
 export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
   private _onDidChangeTreeData = new vscode.EventEmitter<void>();
@@ -70,7 +87,8 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
   // number it was issued for. Only the latest request for the currently
   // active project may publish its result.
   private seq = 0;
-  private inflight?: { seq: number; key: number; promise: Promise<LoadResult> };
+  private inflight?: { seq: number; key: string; promise: Promise<LoadResult> };
+  private dataKey?: string;
   private generation = 0;
   private lastError?: string;
 
@@ -125,8 +143,21 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
     return typeof saved === 'number' ? saved : readConfig().projectNumber;
   }
 
-  async setActive(ref: { number: number }): Promise<LoadResult> {
+  /** Owner of the active project; undefined means the signed-in user. */
+  activeOwner(): OwnerRef | undefined {
+    const cfg = readConfig();
+    if (cfg.owner) { return { login: cfg.owner, type: cfg.ownerType === 'org' ? 'org' : 'user' }; }
+    return this.state.get<OwnerRef>(KEY_OWNER);
+  }
+
+  private activeKey(): string {
+    const o = this.activeOwner();
+    return `${o ? o.type + ':' + o.login : 'viewer'}#${this.activeNumber()}`;
+  }
+
+  async setActive(ref: { number: number; owner?: OwnerRef }): Promise<LoadResult> {
     await this.state.update(KEY_ACTIVE, ref.number);
+    if (ref.owner) { await this.state.update(KEY_OWNER, ref.owner); }
     return this.load({ force: true });
   }
 
@@ -136,7 +167,15 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
    * and project switches) so the result reflects the latest server state.
    */
   load(opts: LoadOptions = {}): Promise<LoadResult> {
-    const key = this.activeNumber();
+    const key = this.activeKey();
+    if (!(this.activeNumber() > 0)) {
+      this.data = undefined;
+      this.dataKey = undefined;
+      this.lastError = NO_PROJECT;
+      if (this.view) { this.view.message = undefined; }
+      this.publish();
+      return Promise.resolve({ ok: false, error: NO_PROJECT });
+    }
     if (!opts.force && !opts.accept && this.inflight && this.inflight.key === key) {
       return this.inflight.promise;
     }
@@ -148,19 +187,20 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
     return promise;
   }
 
-  private isCurrent(seq: number, key: number): boolean {
-    return seq === this.seq && key === this.activeNumber();
+  private isCurrent(seq: number, key: string): boolean {
+    return seq === this.seq && key === this.activeKey();
   }
 
-  private async _load(seq: number, key: number, accept?: (d: ProjectData) => boolean): Promise<LoadResult> {
+  private async _load(seq: number, key: string, accept?: (d: ProjectData) => boolean): Promise<LoadResult> {
     if (this.view && !accept) { this.view.message = 'Loading...'; }
     try {
-      const data = await this.loader(key);
+      const data = await this.loader(this.activeNumber(), this.activeOwner());
       if (!this.isCurrent(seq, key)) { return { ok: false, superseded: true }; }
       // GitHub reads lag behind writes: data that does not show the write yet
       // is not published (it would revert the optimistic UI); caller retries.
       if (accept && !accept(data)) { return { ok: false, notYet: true }; }
       this.data = data;
+      this.dataKey = key;
       this.lastError = undefined;
       this.generation++;
       if (this.view) {
@@ -173,7 +213,7 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
       if (!this.isCurrent(seq, key)) { return { ok: false, superseded: true, error: e.message }; }
       this.lastError = e.message;
       // Keep the last good data only if it belongs to the requested project.
-      if (this.data && this.data.number !== key) { this.data = undefined; }
+      if (this.data && this.dataKey !== key) { this.data = undefined; this.dataKey = undefined; }
       this.generation++;
       if (this.view) { this.view.message = `Error: ${e.message}`; }
       vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
@@ -505,22 +545,41 @@ async function selectProject(provider: ProjectsProvider): Promise<void> {
   try {
     const cfg = readConfig();
     const token = await getToken();
-    const projects = await listProjects(token, cfg.owner, cfg.ownerType);
+    const projects: OwnedProjectRef[] = cfg.owner
+      ? (await listProjects(token, cfg.owner, cfg.ownerType)).map(p => ({
+        ...p, owner: { login: cfg.owner, type: cfg.ownerType === 'org' ? 'org' : 'user' } as OwnerRef
+      }))
+      : await listAccessibleProjects(token);
     if (!projects.length) {
-      vscode.window.showInformationMessage('GH Projects: no open projects for this owner.');
+      vscode.window.showInformationMessage(cfg.owner
+        ? `GH Projects: no open projects for "${cfg.owner}".`
+        : 'GH Projects: no open projects in your account or your organizations.');
       return;
     }
     const current = provider.activeNumber();
-    const items = projects.map(p => ({
-      label: `${p.number === current ? '$(check) ' : ''}${p.title}`,
-      description: `#${p.number}`,
-      ref: p
-    }));
+    const curOwner = provider.activeOwner();
+    const viewer = await resolveOwner(token);
+    const isCurrent = (p: OwnedProjectRef) => p.number === current &&
+      p.owner.login === (curOwner ? curOwner.login : viewer.login);
+    type Item = vscode.QuickPickItem & { ref?: OwnedProjectRef };
+    const items: Item[] = [];
+    let lastOwner = '';
+    for (const p of projects) {
+      if (p.owner.login !== lastOwner) {
+        items.push({ label: p.owner.login, kind: vscode.QuickPickItemKind.Separator });
+        lastOwner = p.owner.login;
+      }
+      items.push({
+        label: `${isCurrent(p) ? '$(check) ' : ''}${p.title}`,
+        description: `${p.owner.login} #${p.number}`,
+        ref: p
+      });
+    }
     const pick = await vscode.window.showQuickPick(items, {
-      placeHolder: 'Switch project — pick from all available',
+      placeHolder: 'Pick a project — yours and your organizations\'',
       matchOnDescription: true
     });
-    if (pick) { await provider.setActive((pick as any).ref); }
+    if (pick && pick.ref) { await provider.setActive({ number: pick.ref.number, owner: pick.ref.owner }); }
   } catch (e: any) {
     vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
   }
@@ -645,16 +704,18 @@ async function createIssue(provider: ProjectsProvider): Promise<void> {
   }
 }
 
-async function listOwnerProjects(): Promise<{ number: number; title: string }[]> {
-  const cfg = readConfig();
-  const token = await getToken();
-  return listProjects(token, cfg.owner, cfg.ownerType);
+function ownerProjectsLister(provider: ProjectsProvider): () => Promise<{ number: number; title: string }[]> {
+  return async () => {
+    const token = await getToken();
+    const o = await resolveOwner(token, provider.activeOwner());
+    return listProjects(token, o.login, o.type);
+  };
 }
 
 export function activate(context: vscode.ExtensionContext): any {
   const provider = new ProjectsProvider(context.globalState);
   const openBoard = (source: BoardSource = provider, api: BoardApi = githubBoardApi()) =>
-    BoardPanel.show(context.extensionUri, source, api, listOwnerProjects);
+    BoardPanel.show(context.extensionUri, source, api, ownerProjectsLister(provider));
   const view = vscode.window.createTreeView<TreeNode>('ghProjectsTree', {
     treeDataProvider: provider,
     showCollapseAll: true
@@ -663,7 +724,11 @@ export function activate(context: vscode.ExtensionContext): any {
 
   context.subscriptions.push(
     view,
-    vscode.commands.registerCommand('ghProjects.openBoard', () => { openBoard(); }),
+    vscode.commands.registerCommand('ghProjects.openBoard', async () => {
+      // First run: let the user pick a project before opening an empty board.
+      if (!(provider.activeNumber() > 0)) { await selectProject(provider); }
+      if (provider.activeNumber() > 0) { openBoard(); }
+    }),
     vscode.commands.registerCommand('ghProjects.refresh', () => provider.load({ force: true })),
     vscode.commands.registerCommand('ghProjects.selectProject', () => selectProject(provider)),
     vscode.commands.registerCommand('ghProjects.groupBy', () => chooseGroupBy(provider)),

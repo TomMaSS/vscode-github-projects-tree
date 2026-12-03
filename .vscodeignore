@@ -11,3 +11,5 @@ docs/**
 scripts/**
 .claude/**
 *.vsix
+.github/**
+media/logo.svg

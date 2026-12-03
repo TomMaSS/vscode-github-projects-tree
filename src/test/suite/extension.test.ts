@@ -2,13 +2,25 @@ import * as assert from 'assert';
 import * as vscode from 'vscode';
 import {
   buildSelectMutationVars, buildNumberVars, buildDateVars, buildClearVars, buildPositionVars, buildOptionVars,
-  fetchProjectRaw, gql, getToken
+  fetchProjectRaw, gql, getToken, getViewerLogin
 } from '../../github';
 import { toBoardModel, boardViews } from '../../model';
 
-const EXT_ID = 'tommass.gh-projects-tree';
+const EXT_ID = 'tommass.projects-board-for-github';
 
-suite('GitHub Projects Tree — live integration (TomMaSS/projects/1)', () => {
+// Live project used by these tests. Defaults: the token owner's project #1.
+// GH_TEST_OWNER / GH_TEST_OWNER_TYPE / GH_TEST_PROJECT override it.
+// GH_TEST_PAGED_PROJECT (same owner) enables the pagination check; it needs
+// a project with more than 100 items.
+const TEST_PROJECT = Number(process.env.GH_TEST_PROJECT || 1);
+const PAGED_PROJECT = Number(process.env.GH_TEST_PAGED_PROJECT || 0);
+
+async function testOwner(token: string): Promise<{ login: string; type: 'user' | 'org' }> {
+  const login = process.env.GH_TEST_OWNER || await getViewerLogin(token);
+  return { login, type: process.env.GH_TEST_OWNER_TYPE === 'org' ? 'org' : 'user' };
+}
+
+suite('Live integration (token owner project, see GH_TEST_PROJECT)', () => {
   let api: any;
 
   suiteSetup(async function () {
@@ -17,7 +29,9 @@ suite('GitHub Projects Tree — live integration (TomMaSS/projects/1)', () => {
     assert.ok(ext, `extension ${EXT_ID} not found`);
     api = await ext!.activate();
     assert.ok(api && api.provider, 'activate() did not return provider');
-    await api.provider.load();
+    const owner = await testOwner(await getToken());
+    const r = await api.provider.setActive({ number: TEST_PROJECT, owner });
+    assert.ok(r.ok, `could not load ${owner.login} project #${TEST_PROJECT}: ${r.error}`);
   });
 
   test('registers all commands', async () => {
@@ -143,12 +157,17 @@ suite('GitHub Projects Tree — live integration (TomMaSS/projects/1)', () => {
     assert.throws(() => buildPositionVars('P', 'I', 'I'));
   });
 
-  test('live read-only: project #5 loads every page, board views and option colours', async function () {
+  test('live read-only: a large project loads every page, board views and option colours', async function () {
+    if (!PAGED_PROJECT) { this.skip(); }
     this.timeout(120000);
     const token = await getToken();
-    const raw = await fetchProjectRaw(token, 'TomMaSS', 5, 'user');
-    const count = await gql(token, 'query { user(login: "TomMaSS") { projectV2(number: 5) { items { totalCount } } } }', {});
-    const total = count.user.projectV2.items.totalCount;
+    const owner = await testOwner(token);
+    const root = owner.type === 'org' ? 'organization' : 'user';
+    const raw = await fetchProjectRaw(token, owner.login, PAGED_PROJECT, owner.type);
+    const count = await gql(token,
+      `query($l: String!, $n: Int!) { o: ${root}(login: $l) { projectV2(number: $n) { items { totalCount } } } }`,
+      { l: owner.login, n: PAGED_PROJECT });
+    const total = count.o.projectV2.items.totalCount;
     assert.ok(total > 100, 'needs more than two pages to be a pagination test');
     assert.strictEqual(raw.items.nodes.length, total, 'every page fetched');
     const m = toBoardModel(raw);

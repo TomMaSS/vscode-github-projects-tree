@@ -1,0 +1,31 @@
+# Changelog
+
+## 0.4.0
+
+First public release.
+
+- New name: **Projects Board for GitHub** (extension id `tommass.projects-board-for-github`).
+- No setup on first start: the extension uses your GitHub account and asks you
+  to pick a project. The list shows your projects and the projects of every
+  organization you belong to.
+- `ghProjects.owner` is now optional. Set it only to limit the list to one owner.
+- The sign-in asks for `read:org` as well, so private organization memberships
+  appear in the list.
+- New icon.
+- Release builds attach a ready-to-install `.vsix`.
+
+## 0.3.1
+
+- The board waits until GitHub returns a change before showing reloaded data.
+  New drafts appear 1–4 s after creation; earlier reads no longer make the new
+  card disappear.
+
+## 0.3.0
+
+- GitHub-style board in an editor tab: columns, swimlanes, drag and drop,
+  filter, item panel, field editors, quick add.
+
+## 0.2.x
+
+- Sidebar tree: grouping by any field, inline badges, project switcher, detail
+  panel, new issue from selection.

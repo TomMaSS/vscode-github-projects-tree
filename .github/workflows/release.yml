@@ -1,0 +1,126 @@
+name: Release
+
+# Push a tag like v0.4.0 to build the VSIX and publish a GitHub release.
+# Marketplace / Open VSX publishing turn on via repository variables
+# (see docs/PUBLISHING.md); until then those jobs are skipped.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    outputs:
+      vsix: ${{ steps.pack.outputs.vsix }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Tag matches package.json version
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match package.json version ${version}"
+            exit 1
+          fi
+
+      - name: Package
+        id: pack
+        run: |
+          set -euo pipefail
+          npx --yes @vscode/vsce package
+          vsix="$(ls *.vsix)"
+          echo "vsix=${vsix}" >> "$GITHUB_OUTPUT"
+          npx --yes @vscode/vsce ls | tee files.txt
+          # Private material must never ship.
+          if grep -E '^(docs|src|scripts)/' files.txt; then
+            echo "::error::unexpected files in the VSIX"; exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix
+          path: ${{ steps.pack.outputs.vsix }}
+          if-no-files-found: error
+
+  github-release:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vsix
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="## ${version}" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          cat >> notes.md <<'EOF'
+
+          ### Install
+          Download the `.vsix` below and drag it into the VS Code window
+          (or Extensions view → `···` → **Install from VSIX…**).
+          EOF
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" "${{ needs.package.outputs.vsix }}" \
+            --title "${GITHUB_REF_NAME}" --notes-file notes.md --verify-tag
+
+  marketplace:
+    # Enable with repository variable VSCE_PUBLISH=true after the Azure setup.
+    if: vars.VSCE_PUBLISH == 'true'
+    needs: package
+    runs-on: ubuntu-latest
+    environment: marketplace
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vsix
+
+      # OIDC sign-in to Microsoft Entra ID: no stored Marketplace token.
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Publish to Visual Studio Marketplace
+        run: npx --yes @vscode/vsce publish --azure-credential --packagePath "${{ needs.package.outputs.vsix }}"
+
+  open-vsx:
+    # Open VSX (Cursor, VSCodium, Windsurf) supports token auth only.
+    # Enable with repository variable OVSX_PUBLISH=true and secret OVSX_PAT.
+    if: vars.OVSX_PUBLISH == 'true'
+    needs: package
+    runs-on: ubuntu-latest
+    environment: open-vsx
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vsix
+
+      - name: Publish to Open VSX
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: npx --yes ovsx publish "${{ needs.package.outputs.vsix }}" -p "$OVSX_PAT"

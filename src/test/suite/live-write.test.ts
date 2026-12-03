@@ -35,7 +35,7 @@ suite('LIVE write path on a throwaway project', function () {
     login = v.viewer.login;
     const created = await gql(token,
       'mutation($owner: ID!, $title: String!) { createProjectV2(input: { ownerId: $owner, title: $title }) { projectV2 { id number } } }',
-      { owner: v.viewer.id, title: `gh-projects-tree e2e ${new Date().toISOString()}` });
+      { owner: v.viewer.id, title: `projects-board e2e ${new Date().toISOString()}` });
     projectId = created.createProjectV2.projectV2.id;
     projectNumber = created.createProjectV2.projectV2.number;
     for (const [name, dataType] of [['Estimate', 'NUMBER'], ['Due', 'DATE']]) {

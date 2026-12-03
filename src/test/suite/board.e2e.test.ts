@@ -5,7 +5,7 @@ import { toBoardModel } from '../../model';
 import type { BoardApi } from '../../boardController';
 import { rawProject } from '../fixtures/project';
 
-const EXT_ID = 'tommass.gh-projects-tree';
+const EXT_ID = 'tommass.projects-board-for-github';
 
 suite('Board webview end-to-end (synthetic data)', () => {
   test('webview renders the model and re-renders on new data', async function () {

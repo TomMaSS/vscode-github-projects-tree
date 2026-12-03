@@ -1,16 +1,38 @@
 {
-  "name": "gh-projects-tree",
-  "displayName": "GitHub Projects Tree",
-  "description": "GitHub Projects v2 in VS Code: a GitHub-style board in an editor tab plus a native tree view.",
-  "version": "0.3.1",
+  "name": "projects-board-for-github",
+  "displayName": "Projects Board for GitHub",
+  "description": "Your GitHub Projects v2 board inside VS Code: drag cards, edit fields, read issues and add drafts without leaving the editor.",
+  "version": "0.4.0",
   "publisher": "tommass",
   "license": "MIT",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#0d1117",
+    "theme": "dark"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TomMaSS/vscode-github-projects-tree.git"
+  },
+  "bugs": {
+    "url": "https://github.com/TomMaSS/vscode-github-projects-tree/issues"
+  },
+  "homepage": "https://github.com/TomMaSS/vscode-github-projects-tree#readme",
+  "keywords": [
+    "github",
+    "projects",
+    "kanban",
+    "board",
+    "issues",
+    "project management",
+    "scrum"
+  ],
   "engines": {
     "vscode": "^1.85.0"
   },
   "categories": [
     "Other",
-    "SCM Providers"
+    "Visualization"
   ],
   "activationEvents": [
     "onView:ghProjectsTree",
@@ -180,17 +202,17 @@
       ]
     },
     "configuration": {
-      "title": "GitHub Projects Tree",
+      "title": "Projects Board for GitHub",
       "properties": {
         "ghProjects.owner": {
           "type": "string",
-          "default": "TomMaSS",
-          "description": "GitHub user or organization login that owns the project."
+          "default": "",
+          "description": "User or organization that owns the project. Leave empty to use your own account and pick any project of yours or of your organizations."
         },
         "ghProjects.projectNumber": {
           "type": "number",
-          "default": 1,
-          "description": "Project number (the N in /projects/N)."
+          "default": 0,
+          "description": "Project number to open (the N in /projects/N). 0 = pick one from the project list."
         },
         "ghProjects.ownerType": {
           "type": "string",

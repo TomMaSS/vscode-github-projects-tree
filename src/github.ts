@@ -57,13 +57,14 @@ export async function getToken(): Promise<string> {
   }
   const session = await vscode.authentication.getSession(
     'github',
-    ['repo', 'project'],
+    // read:org lets the project switcher see private organization memberships.
+    ['repo', 'project', 'read:org'],
     { createIfNone: true }
   );
   return session.accessToken;
 }
 
-export async function gql(token: string, query: string, variables: any): Promise<any> {
+export async function gql(token: string, query: string, variables: any, allowPartial = false): Promise<any> {
   const doFetch: any = (globalThis as any).fetch;
   if (typeof doFetch !== 'function') { throw new Error('global fetch unavailable in this runtime'); }
   const res = await doFetch(GRAPHQL_ENDPOINT, {
@@ -71,7 +72,7 @@ export async function gql(token: string, query: string, variables: any): Promise
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
-      'User-Agent': 'vscode-gh-projects-tree'
+      'User-Agent': 'vscode-projects-board-for-github'
     },
     body: JSON.stringify({ query, variables })
   });
@@ -79,7 +80,9 @@ export async function gql(token: string, query: string, variables: any): Promise
     throw new Error(`GitHub API ${res.status}: ${await res.text()}`);
   }
   const json: any = await res.json();
-  if (json.errors) {
+  // Partial results: one organization that blocks this OAuth app must not
+  // hide the projects of every other owner.
+  if (json.errors && !(allowPartial && json.data)) {
     throw new Error(json.errors.map((e: any) => e.message).join('; '));
   }
   return json.data;
@@ -105,6 +108,50 @@ export async function listProjects(
   return nodes
     .filter((p: any) => !p.closed)
     .map((p: any) => ({ id: p.id, number: p.number, title: p.title, url: p.url }));
+}
+
+export interface OwnerRef { login: string; type: 'user' | 'org'; }
+
+export interface OwnedProjectRef extends ProjectRef { owner: OwnerRef; }
+
+const ACCESSIBLE_PROJECTS = `
+query {
+  viewer {
+    login
+    projectsV2(first: 50, orderBy: { field: TITLE, direction: ASC }) {
+      nodes { id number title url closed }
+    }
+    organizations(first: 50) {
+      nodes {
+        login
+        projectsV2(first: 50, orderBy: { field: TITLE, direction: ASC }) {
+          nodes { id number title url closed }
+        }
+      }
+    }
+  }
+}`;
+
+/** Login of the signed-in user. */
+export async function getViewerLogin(token: string): Promise<string> {
+  const data = await gql(token, 'query { viewer { login } }', {});
+  return data.viewer.login;
+}
+
+/** Open projects of the signed-in user and of every organization they belong to. */
+export async function listAccessibleProjects(token: string): Promise<OwnedProjectRef[]> {
+  const data = await gql(token, ACCESSIBLE_PROJECTS, {}, true);
+  const v = data.viewer;
+  const pick = (nodes: any[], owner: OwnerRef): OwnedProjectRef[] =>
+    (nodes || [])
+      .filter((p: any) => p && !p.closed)
+      .map((p: any) => ({ id: p.id, number: p.number, title: p.title, url: p.url, owner }));
+  const out = pick(v.projectsV2 && v.projectsV2.nodes, { login: v.login, type: 'user' });
+  for (const org of (v.organizations && v.organizations.nodes) || []) {
+    if (!org) { continue; }
+    out.push(...pick(org.projectsV2 && org.projectsV2.nodes, { login: org.login, type: 'org' }));
+  }
+  return out;
 }
 
 const PROJECT_QUERY = `

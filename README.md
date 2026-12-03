@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="media/icon.svg" width="72" alt="">
+<img src="media/icon.png" width="96" alt="">
 
-# GitHub Projects for VS Code
+# Projects Board for GitHub
 
 **Your GitHub Projects v2 board, inside the editor.**
 Drag cards, edit fields, read issues and add drafts without switching to the browser.
@@ -97,38 +97,53 @@ Column headers show the item count and the total of every number field.
 </tr>
 </table>
 
-## Getting started
+## Install
 
-The extension is not on the Marketplace yet. Build and install it from source:
+**From a release (no build tools needed):**
+
+1. Download `projects-board-for-github-<version>.vsix` from the
+   [latest release](https://github.com/TomMaSS/vscode-github-projects-tree/releases/latest).
+2. Drag the file into the VS Code window and confirm the install.
+   (Or: Extensions view → `···` menu → **Install from VSIX…**)
+
+Works the same in Cursor, Windsurf and VSCodium.
+
+A Visual Studio Marketplace listing, with one-click install and automatic updates, is coming.
+
+**From source:**
 
 ```bash
 git clone https://github.com/TomMaSS/vscode-github-projects-tree.git
 cd vscode-github-projects-tree
 npm install
-npx @vscode/vsce package            # compiles and builds gh-projects-tree-<version>.vsix
-code --install-extension gh-projects-tree-*.vsix
+npx @vscode/vsce package            # compiles and builds projects-board-for-github-<version>.vsix
+code --install-extension projects-board-for-github-*.vsix
 ```
 
-Then:
+## Getting started
 
-1. Open **Settings → GitHub Projects Tree** and set `ghProjects.owner` to the
-   user or organization that owns your project (see [Configuration](#configuration)).
-2. Click the **GH Projects** icon in the activity bar. VS Code asks you to sign
-   in to GitHub; approve the `repo` and `project` scopes.
-3. Pick a project. Then click the project icon in the view title bar, or run
+No setup is needed.
+
+1. Click the **GH Projects** icon in the activity bar. VS Code asks you to sign
+   in to GitHub; approve the request.
+2. Pick a project. The list shows your own projects and the projects of every
+   organization you belong to.
+3. Click the project icon in the view title bar, or run
    **GH Projects: Open Board**, to open the board.
 
 ## Configuration
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `ghProjects.owner` | `TomMaSS` | User or organization login that owns the project. Set it to your own. |
-| `ghProjects.ownerType` | `user` | `user` or `org` |
-| `ghProjects.projectNumber` | `1` | Default project: the `N` in `github.com/users/<owner>/projects/N` |
+| `ghProjects.owner` | *(empty)* | Limit the project list to one user or organization. Empty: your account and all your organizations. |
+| `ghProjects.ownerType` | `user` | `user` or `org`, for `ghProjects.owner` |
+| `ghProjects.projectNumber` | `0` | Project to open on first start: the `N` in `/projects/N`. `0`: pick from the list. |
 
-A project you pick in the switcher replaces `projectNumber`, and the extension remembers it.
+The project you pick in the switcher is remembered.
 
-**Authentication.** The extension uses VS Code's built-in GitHub sign-in. If
+**Authentication.** The extension uses VS Code's built-in GitHub sign-in with the
+`repo`, `project` and `read:org` scopes (`read:org` lets it list the projects of
+your organizations). If
 `GH_TOKEN` or `GITHUB_TOKEN` is set, it uses that token instead, which is how
 headless runs and tests sign in. The token goes only to `api.github.com`. The
 extension sends no telemetry and makes no other network requests.
@@ -184,6 +199,10 @@ installed on the machine, with a separate test profile:
 GH_TOKEN="$(gh auth token)" npm test
 ```
 
+The live read-only tests use the token owner's project #1. Set `GH_TEST_PROJECT`
+(and `GH_TEST_OWNER` / `GH_TEST_OWNER_TYPE=org`) to use another one, and
+`GH_TEST_PAGED_PROJECT` to a project with more than 100 items to check pagination.
+
 The tests cover the data model, the filter and drop logic, the save logic
 (against a fake API), loads that overlap, board rendering, a real theme switch,
 and a read-only check against a real project.
@@ -219,7 +238,8 @@ media/board/
 - [ ] Table and Roadmap layouts (for now these tabs open the view on GitHub)
 - [ ] Edit the issue body and post comments from the panel
 - [ ] Set assignees; convert a draft into a repository issue
-- [ ] Publish to the VS Code Marketplace
+- [x] Release builds with a ready-to-install VSIX
+- [ ] Publish to the VS Code Marketplace and Open VSX
 
 ## Contributing
 
