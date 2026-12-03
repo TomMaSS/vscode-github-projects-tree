@@ -1,125 +1,234 @@
-# GitHub Projects Tree (VS Code extension)
+<div align="center">
 
-Work your **GitHub Projects v2** board without leaving the editor. A native
-tree view that groups items, shows field badges inline, and lets you read and
-edit items in a side panel — no round-trip to the browser.
+<img src="media/icon.svg" width="72" alt="">
 
-## Features
+# GitHub Projects for VS Code
 
-### Board (editor tab)
+**Your GitHub Projects v2 board, inside the editor.**
+Drag cards, edit fields, read issues and add drafts without switching to the browser.
 
-Run **GH Projects: Open Board** (or the project icon in the sidebar title) to
-open the project as a board that looks like GitHub Projects (Primer design).
-Light/dark follows your VS Code theme.
+![VS Code](https://img.shields.io/badge/VS%20Code-1.85%2B-007ACC?logo=visualstudiocode&logoColor=white)
+![GitHub Projects v2](https://img.shields.io/badge/GitHub-Projects%20v2-24292f?logo=github)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-- **All project views as tabs.** Board views work, including swimlanes
-  (`Group by` in the GitHub view). Table and Roadmap tabs are shown but open
-  on GitHub for now.
-- **Drag and drop** between columns and swimlanes, and reorder inside a column.
-  Writes the column/lane field and the item position back to GitHub.
-- **Cards** show repo `#number`, state icon, assignee avatars, linked PRs,
-  sub-issue progress and the view's fields (single-select labels, numbers,
-  dates). Column headers show the item count and number-field sums.
-- **Filter** with GitHub syntax: `status:"In review"`, `-priority:p0`,
-  `no:size`, `assignee:alice`, `is:draft`, `repo:name`, free text.
-- **Item panel** — body and comments, and editors for every single-select,
-  number and date field (with Clear).
-- **+ Add item** creates a draft issue straight in the column (and lane).
-- **Project dropdown** on the board title switches projects.
-- Writes are optimistic and run one at a time. If a multi-step change only
-  partly succeeds, the board says exactly what was saved and reloads from the
-  server; it never pretends a rollback happened.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/board-light.png">
+  <img src="docs/images/board-dark.png" alt="Board view in a VS Code editor tab: five status columns with issue cards, labels, estimates, linked pull requests and sub-issue progress">
+</picture>
 
-### Sidebar tree
+<sub>A demo project with sample data. The board follows your VS Code theme, light or dark.</sub>
 
-- **Native TreeView** in its own activity-bar container.
-- **Group by any field** — Status, Priority, Size, or Assignee. Switch live
-  from the view title bar. Each column shows a count.
-- **Inline badges** — every item row shows its other single-select values and
-  assignees (e.g. `P1 · M · @tommass`) right in the tree.
-- **Detail panel (no browser)** — click an item to open a side panel with its
-  description and comments, and change **Status / Priority / Size / …** by
-  clicking a chip. Writes straight back via the GraphQL API. The panel follows
-  your VS Code theme.
-- **Multi-project switcher** — pick the active project from all of the owner's
-  open projects; the choice is remembered.
-- **Filter / search** — by title, `#number`, or `@assignee`.
-- **New issue from code** — select text in any file, run *New Issue from
-  Selection*; a draft issue is created in the project with the file, line range,
-  and current branch in the body.
-- **Open in browser** still available as a secondary action.
-- GitHub sign-in via VS Code's built-in auth (`repo` + `project` scopes), or a
-  `GH_TOKEN` / `GITHUB_TOKEN` env var for headless / CI.
+</div>
 
-## Configuration (Settings → "GitHub Projects Tree")
+---
+
+## Why
+
+The plan lives in GitHub Projects, and the work happens in the editor.
+Switching between them dozens of times a day costs focus. This extension brings the
+board into VS Code, and you can edit it there. Every change goes straight back to
+GitHub through the GraphQL API, so the project on github.com stays the single
+source of truth.
+
+## Highlights
+
+|  |  |
+|---|---|
+| 🗂 **Looks like GitHub** | Primer colors, Octicons, and the same cards, column headers and tabs. Light and dark follow the VS Code theme. |
+| ✋ **Drag and drop** | Move cards between columns and swimlanes, or reorder inside a column. The column field, lane field and card position are saved to GitHub. |
+| 🏊 **Swimlanes** | Board views grouped by a field (`Group by` on GitHub) show as collapsible lanes with counts and sums. |
+| 🔎 **GitHub filter syntax** | `assignee:jon -status:done`, `no:size`, `is:draft`, `repo:api`, `priority:p0,p1`, free text. |
+| 📝 **Item panel** | The issue body and comments, rendered as GitHub markdown, plus editors for single-select, number and date fields. |
+| ➕ **Quick add** | `+ Add item` creates a draft issue right in the column and lane you clicked. |
+| 🌲 **Sidebar tree** | A compact tree in the activity bar: group by any field, see field badges on each item, switch projects, filter. |
+| ✂️ **Issue from code** | Select lines and run *New Issue from Selection*. A draft issue with the file, line range and branch is added to the project. |
+
+## A closer look
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**Swimlanes**
+
+A board view grouped by Priority. Each lane shows its own count and
+estimate total. Drag a card to another lane to change that field.
+
+<img src="docs/images/swimlanes.png" alt="Board with P0, P1 and P2 swimlanes">
+
+</td>
+<td width="50%" valign="top">
+
+**Item panel**
+
+Click a card to read the issue and edit its fields without leaving
+the board. Number and date fields have inline editors with a *Clear* button.
+
+<img src="docs/images/item-panel.png" alt="Side panel with issue description, comment and field editors">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**Filter**
+
+The same query language as on GitHub. Column counts and sums update
+as you type.
+
+<img src="docs/images/filter.png" alt="Board filtered by assignee:jon -status:done in the light theme">
+
+</td>
+<td width="50%" valign="top">
+
+**What a card shows**
+
+- repository and `#number`, with an icon for open, closed, merged or not planned
+- assignee avatars
+- the fields visible in the view: single-select labels, numbers, dates
+- linked pull requests
+- sub-issue progress bar
+
+Column headers show the item count and the total of every number field.
+
+</td>
+</tr>
+</table>
+
+## Getting started
+
+The extension is not on the Marketplace yet. Build and install it from source:
+
+```bash
+git clone https://github.com/TomMaSS/vscode-github-projects-tree.git
+cd vscode-github-projects-tree
+npm install
+npx @vscode/vsce package            # compiles and builds gh-projects-tree-<version>.vsix
+code --install-extension gh-projects-tree-*.vsix
+```
+
+Then:
+
+1. Open **Settings → GitHub Projects Tree** and set `ghProjects.owner` to the
+   user or organization that owns your project (see [Configuration](#configuration)).
+2. Click the **GH Projects** icon in the activity bar. VS Code asks you to sign
+   in to GitHub; approve the `repo` and `project` scopes.
+3. Pick a project. Then click the project icon in the view title bar, or run
+   **GH Projects: Open Board**, to open the board.
+
+## Configuration
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `ghProjects.owner` | `TomMaSS` | user/org login that owns the project |
-| `ghProjects.projectNumber` | `1` | default project number (the N in `/projects/N`) |
+| `ghProjects.owner` | `TomMaSS` | User or organization login that owns the project. Set it to your own. |
 | `ghProjects.ownerType` | `user` | `user` or `org` |
+| `ghProjects.projectNumber` | `1` | Default project: the `N` in `github.com/users/<owner>/projects/N` |
 
-The active project (set via the switcher) overrides `projectNumber` and is
-remembered per machine.
+A project you pick in the switcher replaces `projectNumber`, and the extension remembers it.
 
-## Run it (dev)
+**Authentication.** The extension uses VS Code's built-in GitHub sign-in. If
+`GH_TOKEN` or `GITHUB_TOKEN` is set, it uses that token instead, which is how
+headless runs and tests sign in. The token goes only to `api.github.com`. The
+extension sends no telemetry and makes no other network requests.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| **GH Projects: Open Board** | Open the active project as a board in an editor tab |
+| **GH Projects: Switch Project** | Pick another open project of the owner |
+| **GH Projects: Group By…** | Group the sidebar tree by Status, Priority, Size, Assignee… |
+| **GH Projects: Filter / Search** | Filter the tree by title, `#number` or `@assignee` |
+| **GH Projects: Change Field…** / **Set Status** | Edit an item's fields from the tree |
+| **GH Projects: Open Details** | Open the item panel |
+| **GH Projects: New Issue from Selection** | Create a draft issue from the selected code (editor context menu) |
+| **GH Projects: Open in Browser** | Open the item on github.com |
+| **GH Projects: Refresh** | Reload the project from GitHub |
+
+## How changes are saved
+
+The board shows your change at once and saves it in the background. It checks
+what GitHub actually stored:
+
+- **One change at a time.** Changes are queued and sent in order, so two quick
+  edits to the same card never overwrite each other.
+- **Waits for GitHub to catch up.** GitHub Projects returns a new draft only
+  1–4 seconds after it was created. After each change the board reads the
+  project again until GitHub returns that change. An early read that misses it
+  is ignored, so your card does not disappear.
+- **Clear reports when part of a change fails.** One move can take several API
+  calls: column, lane, position. If one fails, the board tells you exactly
+  what was saved and reloads from GitHub. It does not claim to undo saved
+  steps, and it never creates the same draft twice.
+- **Locked-down webview.** The board runs under a Content Security Policy that
+  allows only its own bundled scripts, with no inline styles and no code from
+  other sites.
+
+## Development
 
 ```bash
 npm install
-npm run compile
+npm run compile          # generates the Octicons bundle, then compiles the TypeScript
 ```
 
-Open this folder in VS Code and press **F5**. In the second window, click the
-**GH Projects** icon in the activity bar. On first load it asks you to sign in
-to GitHub — approve the `project` scope.
+Open the folder in VS Code and press **F5** to start an Extension Development Host.
 
-## Tests
+### Tests
 
-Integration tests run inside a real VS Code Extension Host against the live
-project, using the **VS Code already installed on this machine** (no download):
+Tests run inside a real VS Code Extension Host. They use the VS Code already
+installed on the machine, with a separate test profile:
 
 ```bash
 GH_TOKEN="$(gh auth token)" npm test
 ```
 
-They assert activation, command registration, live load, grouping invariants,
-tree rendering, and the mutation payload builder, plus the board: data model,
-webview logic, controller (fake API), provider races, webview render and a real
-VS Code theme switch.
+The tests cover the data model, the filter and drop logic, the save logic
+(against a fake API), loads that overlap, board rendering, a real theme switch,
+and a read-only check against a real project.
 
-Opt-in live write test (creates a throwaway project on the token owner's
-account, runs drafts / moves / field edits through the real write path,
-verifies each against the server, then deletes the project):
+The live write test runs only when `GH_LIVE_WRITE=1` is set. It creates a
+temporary project on the token owner's account and makes drafts, moves and
+field edits through the same code the board uses. It checks every step against
+GitHub, then deletes the project:
 
 ```bash
 GH_LIVE_WRITE=1 GH_TOKEN="$(gh auth token)" npm test
 ```
 
-GitHub Projects reads lag writes (new drafts take 1–4 s to appear), so after
-every write the board re-reads until the server shows the change before
-publishing; stale reads never revert the optimistic UI.
+### Project layout
 
-## Package / install locally
-
-```bash
-npx @vscode/vsce package          # produces gh-projects-tree-<version>.vsix
-code --install-extension gh-projects-tree-<version>.vsix
 ```
-
-`docs/` (design mockups with real issue text) is excluded from both git and the
-VSIX; check with `npx @vscode/vsce ls` before publishing.
+src/
+  extension.ts        activation, commands, sidebar tree, project loading
+  github.ts           GraphQL queries and mutations
+  model.ts            raw API → BoardModel (pure)
+  boardController.ts  validation, write queue, retries (no vscode import)
+  boardPanel.ts       webview panel and HTML shell
+media/board/
+  board.js / .css     board UI
+  logic.js            filter, grouping, drop position (shared with tests)
+  octicons.js         generated from @primer/octicons
+```
 
 ## Roadmap
 
-- Table and Roadmap layouts in the board tab.
-- Column limits (not exposed by the GitHub API yet).
-- Edit issue body / add comments from the panel.
-- Convert a draft issue into a repo issue; set assignees from the panel.
-- Saved views and per-field filters.
+- [x] Sidebar tree with grouping, badges and project switcher
+- [x] Board view with drag and drop, swimlanes, filter and item panel
+- [ ] Table and Roadmap layouts (for now these tabs open the view on GitHub)
+- [ ] Edit the issue body and post comments from the panel
+- [ ] Set assignees; convert a draft into a repository issue
+- [ ] Publish to the VS Code Marketplace
+
+## Contributing
+
+Issues and pull requests are welcome. Please run `npm test` before opening a pull request,
+and keep screenshots and test data free of real project data.
 
 ## License
 
-MIT.
+[MIT](LICENSE).
 
-Icons: [Octicons](https://github.com/primer/octicons) by GitHub, MIT license,
-bundled into `media/board/octicons.js` by `scripts/build-octicons.js`.
+Icons: [Octicons](https://github.com/primer/octicons) by GitHub, MIT license.
+This project is not affiliated with or endorsed by GitHub.

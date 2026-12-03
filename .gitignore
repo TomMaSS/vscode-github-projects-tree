@@ -4,3 +4,6 @@ out/
 .vscode-test/
 # Mockups embed private issue text; never commit them.
 docs/mockups/*.html
+
+# Local agent worktrees
+.claude/
