@@ -1,8 +1,8 @@
 name: Release
 
 # Push a tag like v0.4.0 to build the VSIX and publish a GitHub release.
-# Marketplace / Open VSX publishing turn on via repository variables
-# (see docs/PUBLISHING.md); until then those jobs are skipped.
+# Marketplace / Open VSX publishing use OIDC Trusted Publishing and turn on via
+# repository variables (see docs/PUBLISHING.md); until then those jobs are skipped.
 on:
   push:
     tags: ['v*']
@@ -85,7 +85,9 @@ jobs:
             --title "${GITHUB_REF_NAME}" --notes-file notes.md --verify-tag
 
   marketplace:
-    # Enable with repository variable VSCE_PUBLISH=true after the Azure setup.
+    # Trusted Publishing (OIDC): no stored token. Needs a Trusted Publishing
+    # policy on the Marketplace publisher for this repo, this workflow file and
+    # the "marketplace" environment; enable with repository variable VSCE_PUBLISH=true.
     if: vars.VSCE_PUBLISH == 'true'
     needs: package
     runs-on: ubuntu-latest
@@ -98,29 +100,24 @@ jobs:
         with:
           name: vsix
 
-      # OIDC sign-in to Microsoft Entra ID: no stored Marketplace token.
-      - uses: azure/login@v2
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          allow-no-subscriptions: true
-
       - name: Publish to Visual Studio Marketplace
-        run: npx --yes @vscode/vsce publish --azure-credential --packagePath "${{ needs.package.outputs.vsix }}"
+        run: npx --yes @vscode/vsce@^4.1.0 publish --oidc --packagePath "${{ needs.package.outputs.vsix }}"
 
   open-vsx:
-    # Open VSX (Cursor, VSCodium, Windsurf) supports token auth only.
-    # Enable with repository variable OVSX_PUBLISH=true and secret OVSX_PAT.
+    # Open VSX (Cursor, VSCodium, Windsurf). Trusted Publishing works only after
+    # the first version exists, so the first publish is manual (docs/PUBLISHING.md).
+    # Enable with repository variable OVSX_PUBLISH=true.
     if: vars.OVSX_PUBLISH == 'true'
     needs: package
     runs-on: ubuntu-latest
     environment: open-vsx
+    permissions:
+      id-token: write
+      contents: read
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: vsix
 
       - name: Publish to Open VSX
-        env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: npx --yes ovsx publish "${{ needs.package.outputs.vsix }}" -p "$OVSX_PAT"
+        run: npx --yes ovsx publish "${{ needs.package.outputs.vsix }}" --trusted-publishing
