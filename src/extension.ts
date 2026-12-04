@@ -7,6 +7,7 @@ import {
   OwnedProjectRef,
   getToken,
   getViewerLogin,
+  isSignedIn,
   listAccessibleProjects,
   listProjects,
   loadProject,
@@ -15,6 +16,8 @@ import {
   fetchItemDetail
 } from './github';
 import { resolveGroupBy } from './board';
+import { HomeViewProvider } from './homeView';
+import { MyTasksProvider } from './myTasksView';
 import { BoardPanel, BoardSource, githubBoardApi } from './boardPanel';
 import type { BoardApi } from './boardController';
 
@@ -143,6 +146,10 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
     return typeof saved === 'number' ? saved : readConfig().projectNumber;
   }
 
+  hasProject(): boolean { return this.activeNumber() > 0; }
+
+  isLoading(): boolean { return !!this.inflight; }
+
   /** Owner of the active project; undefined means the signed-in user. */
   activeOwner(): OwnerRef | undefined {
     const cfg = readConfig();
@@ -223,6 +230,7 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
   }
 
   private publish(): void {
+    void vscode.commands.executeCommand('setContext', 'ghProjects.hasProject', this.hasProject());
     this._onDidChangeTreeData.fire();
     this._onDidLoad.fire(this.snapshot());
   }
@@ -308,7 +316,8 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
     }
     if (node.kind === 'column') {
       const count = this.filtered().filter(i => this.valueOf(i) === node.name).length;
-      const ti = new vscode.TreeItem(node.name, vscode.TreeItemCollapsibleState.Expanded);
+      // Collapsed: "My tasks" above is the quick list; this tree is the full project.
+      const ti = new vscode.TreeItem(node.name, vscode.TreeItemCollapsibleState.Collapsed);
       ti.description = String(count);
       ti.iconPath = new vscode.ThemeIcon('list-unordered');
       ti.contextValue = 'ghColumn';
@@ -332,9 +341,9 @@ export class ProjectsProvider implements vscode.TreeDataProvider<TreeNode> {
 
   getChildren(node?: TreeNode): TreeNode[] {
     if (!node) {
-      const selector: TreeNode = { kind: 'selector' };
-      if (!this.data) { return [selector]; }
-      return [selector, ...this.columns().map(name => ({ kind: 'column', name } as TreeNode))];
+      // The project picker lives in the "Project" section above this tree.
+      if (!this.data) { return []; }
+      return this.columns().map(name => ({ kind: 'column', name } as TreeNode));
     }
     if (!this.data) { return []; }
     if (node.kind === 'column') {
@@ -541,7 +550,7 @@ async function openDetail(provider: ProjectsProvider, node?: TreeNode): Promise<
 
 // ---------- commands ----------
 
-async function selectProject(provider: ProjectsProvider): Promise<void> {
+async function selectProject(provider: ProjectsProvider): Promise<boolean> {
   try {
     const cfg = readConfig();
     const token = await getToken();
@@ -554,7 +563,7 @@ async function selectProject(provider: ProjectsProvider): Promise<void> {
       vscode.window.showInformationMessage(cfg.owner
         ? `GH Projects: no open projects for "${cfg.owner}".`
         : 'GH Projects: no open projects in your account or your organizations.');
-      return;
+      return false;
     }
     const current = provider.activeNumber();
     const curOwner = provider.activeOwner();
@@ -579,10 +588,21 @@ async function selectProject(provider: ProjectsProvider): Promise<void> {
       placeHolder: 'Pick a project — yours and your organizations\'',
       matchOnDescription: true
     });
-    if (pick && pick.ref) { await provider.setActive({ number: pick.ref.number, owner: pick.ref.owner }); }
+    if (pick && pick.ref) {
+      const r = await provider.setActive({ number: pick.ref.number, owner: pick.ref.owner });
+      return r.ok;
+    }
+    return false;
   } catch (e: any) {
     vscode.window.showErrorMessage(`GH Projects: ${e.message}`);
+    return false;
   }
+}
+
+/** Login of the signed-in user, without prompting; undefined when signed out. */
+async function viewerLoginIfSignedIn(): Promise<string | undefined> {
+  if (!(await isSignedIn())) { return undefined; }
+  try { return (await resolveOwner(await getToken())).login; } catch { return undefined; }
 }
 
 async function chooseGroupBy(provider: ProjectsProvider): Promise<void> {
@@ -714,23 +734,72 @@ function ownerProjectsLister(provider: ProjectsProvider): () => Promise<{ number
 
 export function activate(context: vscode.ExtensionContext): any {
   const provider = new ProjectsProvider(context.globalState);
-  const openBoard = (source: BoardSource = provider, api: BoardApi = githubBoardApi()) =>
-    BoardPanel.show(context.extensionUri, source, api, ownerProjectsLister(provider));
+  const openBoard = (source: BoardSource = provider, api: BoardApi = githubBoardApi(), viewNumber?: number) =>
+    BoardPanel.show(context.extensionUri, source, api, ownerProjectsLister(provider), viewNumber);
+
+  // Pick a project, then show its board right away.
+  const pickAndOpen = async () => {
+    if (await selectProject(provider)) { openBoard(); }
+  };
+  const openBoardCmd = async (viewNumber?: number) => {
+    if (!provider.hasProject() && !(await selectProject(provider))) { return; }
+    openBoard(provider, githubBoardApi(), viewNumber);
+  };
+
+  const home = new HomeViewProvider(context.extensionUri, provider, {
+    isSignedIn,
+    signIn: async () => {
+      await getToken();
+      viewerLogin = undefined;
+      if (!provider.hasProject()) { await pickAndOpen(); } else { await provider.load({ force: true }); }
+    },
+    pickProject: pickAndOpen,
+    openBoard: v => { void openBoardCmd(v); },
+    refresh: () => { void provider.load({ force: true }); }
+  }, () => {
+    // First time the sidebar is shown in this window: open the board too.
+    if (provider.hasProject() && !BoardPanel.current) { openBoard(); }
+  });
+
+  const mine = new MyTasksProvider(viewerLoginIfSignedIn);
+  const mineView = vscode.window.createTreeView('ghProjectsMine', { treeDataProvider: mine });
   const view = vscode.window.createTreeView<TreeNode>('ghProjectsTree', {
     treeDataProvider: provider,
     showCollapseAll: true
   });
   provider.setView(view);
 
+  const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
+  status.command = 'ghProjects.openBoard';
+  status.tooltip = 'Open the project board';
+
+  const refreshSidebar = async () => {
+    const data = provider.getData();
+    await mine.update(data);
+    const n = mine.count();
+    mineView.badge = n ? { value: n, tooltip: `${n} open task${n === 1 ? '' : 's'} assigned to you` } : undefined;
+    mineView.message = data && n === 0 ? 'No open tasks assigned to you in this project.' : undefined;
+    if (data) { status.text = `$(project) ${data.title}`; status.show(); } else { status.hide(); }
+    await home.update();
+  };
+
+  void vscode.commands.executeCommand('setContext', 'ghProjects.hasProject', provider.hasProject());
+
   context.subscriptions.push(
     view,
-    vscode.commands.registerCommand('ghProjects.openBoard', async () => {
-      // First run: let the user pick a project before opening an empty board.
-      if (!(provider.activeNumber() > 0)) { await selectProject(provider); }
-      if (provider.activeNumber() > 0) { openBoard(); }
+    mineView,
+    status,
+    vscode.window.registerWebviewViewProvider(HomeViewProvider.viewId, home),
+    provider.onDidLoad(() => { void refreshSidebar(); }),
+    vscode.authentication.onDidChangeSessions(e => {
+      if (e.provider.id !== 'github') { return; }
+      viewerLogin = undefined;
+      if (provider.hasProject()) { void provider.load({ force: true }); } else { void refreshSidebar(); }
     }),
+    vscode.commands.registerCommand('ghProjects.openBoard', (viewNumber?: number) =>
+      openBoardCmd(typeof viewNumber === 'number' ? viewNumber : undefined)),
     vscode.commands.registerCommand('ghProjects.refresh', () => provider.load({ force: true })),
-    vscode.commands.registerCommand('ghProjects.selectProject', () => selectProject(provider)),
+    vscode.commands.registerCommand('ghProjects.selectProject', pickAndOpen),
     vscode.commands.registerCommand('ghProjects.groupBy', () => chooseGroupBy(provider)),
     vscode.commands.registerCommand('ghProjects.filter', () => filterBoard(provider)),
     vscode.commands.registerCommand('ghProjects.createIssue', () => createIssue(provider)),
@@ -758,6 +827,9 @@ export function activate(context: vscode.ExtensionContext): any {
     detailHtmlNow: () => detailPanel?.webview.html,
     openBoard,
     boardPanel: () => BoardPanel.current,
+    home,
+    mine,
+    refreshSidebar,
     ProjectsProvider
   };
 }

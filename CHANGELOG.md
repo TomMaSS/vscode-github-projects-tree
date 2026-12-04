@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0
+
+The board is now the main screen; the sidebar leads to it.
+
+- The sidebar has three sections:
+  - **Project**: project switcher, a big **Open board** button and the
+    project's views (board views open in the board tab, others on GitHub).
+  - **My tasks**: open items assigned to you, grouped by status.
+  - **All items**: the full project tree, groups collapsed by default.
+- First run is guided: sign in with GitHub, choose a project, and the board
+  opens by itself.
+- The board also opens by itself the first time you open the sidebar in a
+  window, and after you switch projects.
+- The status bar shows the current project; click it to open the board.
+
 ## 0.4.0
 
 First public release.

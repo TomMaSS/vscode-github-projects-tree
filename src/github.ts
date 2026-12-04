@@ -50,18 +50,26 @@ export interface ItemDetail {
   comments: { author: string; bodyHtml: string; createdAt: string }[];
 }
 
+// read:org lets the project switcher see private organization memberships.
+export const AUTH_SCOPES = ['repo', 'project', 'read:org'];
+
 export async function getToken(): Promise<string> {
   const envTok = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
   if (envTok) {
     return envTok;
   }
-  const session = await vscode.authentication.getSession(
-    'github',
-    // read:org lets the project switcher see private organization memberships.
-    ['repo', 'project', 'read:org'],
-    { createIfNone: true }
-  );
+  const session = await vscode.authentication.getSession('github', AUTH_SCOPES, { createIfNone: true });
   return session.accessToken;
+}
+
+/** True when a token is available without prompting the user. */
+export async function isSignedIn(): Promise<boolean> {
+  if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) { return true; }
+  try {
+    return !!(await vscode.authentication.getSession('github', AUTH_SCOPES, { silent: true }));
+  } catch {
+    return false;
+  }
 }
 
 export async function gql(token: string, query: string, variables: any, allowPartial = false): Promise<any> {

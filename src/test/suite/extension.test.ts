@@ -135,13 +135,34 @@ suite('Live integration (token owner project, see GH_TEST_PROJECT)', () => {
     assert.strictEqual(api.detailTargetId(), b.id, 'panel still bound to previous item');
   });
 
-  test('first root row is the project selector dropdown', () => {
+  test('All Items tree: only groups (picker moved to the Project section), collapsed by default', () => {
     const root = api.provider.getChildren();
-    assert.strictEqual(root[0].kind, 'selector');
+    assert.ok(root.length > 0 && root.every((n: any) => n.kind === 'column'), 'only group rows at the root');
     const ti = api.provider.getTreeItem(root[0]);
-    assert.strictEqual(String(ti.label), api.provider.getData().title);
-    assert.strictEqual(ti.command.command, 'ghProjects.selectProject');
-    assert.ok(root.slice(1).every((n: any) => n.kind === 'column'), 'only columns after selector');
+    assert.strictEqual(ti.collapsibleState, vscode.TreeItemCollapsibleState.Collapsed);
+  });
+
+  test('sidebar: Project section and My tasks follow the loaded project', async function () {
+    this.timeout(30000);
+    await api.refreshSidebar();
+    const data = api.provider.getData();
+    const state = await api.home.update();
+    assert.strictEqual(state.step, 'project');
+    assert.strictEqual(state.project.title, data.title);
+    assert.strictEqual(state.project.number, data.number);
+    assert.ok(state.views.some((v: any) => v.board), 'at least one view opens on the board');
+
+    const login = await getViewerLogin(await getToken());
+    const expected = data.model.items.filter((i: any) => i.state === 'open' &&
+      i.assignees.some((a: any) => a.login.toLowerCase() === login.toLowerCase())).length;
+    assert.strictEqual(api.mine.count(), expected, 'My tasks = open items assigned to the token owner');
+    for (const g of api.mine.getChildren()) {
+      for (const n of api.mine.getChildren(g)) {
+        const ti = api.mine.getTreeItem(n);
+        assert.strictEqual(ti.command.command, 'ghProjects.openDetail');
+        assert.strictEqual(ti.contextValue, 'ghItem', 'inline actions work in My tasks too');
+      }
+    }
   });
 
   test('mutation var builders validate input', () => {

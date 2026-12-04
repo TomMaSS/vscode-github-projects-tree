@@ -58,14 +58,15 @@ columns) appears on the left edge.
 
 **3. Sign in and open your board**
 
-1. Click the **GH Projects** icon on the left edge, then click **Select project…**.
-2. The first time, VS Code asks to sign in with GitHub. Click **Allow**, then
-   **Continue** in the browser that opens, and return to VS Code.
-3. Pick your project from the list. It shows your own projects and the projects
-   of your organizations.
-4. Click the board icon at the top of the GH Projects panel. The board opens in a tab.
+1. Click the **GH Projects** icon on the left edge, then **Sign in with GitHub**.
+   VS Code asks for permission: click **Allow**, then **Continue** in the
+   browser that opens, and return to VS Code.
+2. Click **Choose project** and pick your project. The list shows your own
+   projects and the projects of your organizations.
+3. The board opens in a tab by itself.
 
-That's it. VS Code remembers the project; next time just click the icon.
+That's it. VS Code remembers the project. Next time click the icon, or the big
+**Open board** button in the panel.
 
 **Updating:** download the file again from the same link and drag it in the
 same way. Your project choice is kept.
@@ -96,7 +97,7 @@ source of truth.
 | 🔎 **GitHub filter syntax** | `assignee:jon -status:done`, `no:size`, `is:draft`, `repo:api`, `priority:p0,p1`, free text. |
 | 📝 **Item panel** | The issue body and comments, rendered as GitHub markdown, plus editors for single-select, number and date fields. |
 | ➕ **Quick add** | `+ Add item` creates a draft issue right in the column and lane you clicked. |
-| 🌲 **Sidebar tree** | A compact tree in the activity bar: group by any field, see field badges on each item, switch projects, filter. |
+| 🧭 **Sidebar** | Project switcher with a big **Open board** button and the project's views, **My tasks** (open items assigned to you, by status), and **All items** grouped by any field. |
 | ✂️ **Issue from code** | Select lines and run *New Issue from Selection*. A draft issue with the file, line range and branch is added to the project. |
 
 ## A closer look
@@ -257,6 +258,7 @@ media/board/
 ## Roadmap
 
 - [x] Sidebar tree with grouping, badges and project switcher
+- [x] Sidebar home: Open board button, My tasks, guided first run
 - [x] Board view with drag and drop, swimlanes, filter and item panel
 - [ ] Table and Roadmap layouts (for now these tabs open the view on GitHub)
 - [ ] Edit the issue body and post comments from the panel

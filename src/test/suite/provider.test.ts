@@ -123,7 +123,7 @@ suite('Provider load freshness', () => {
     assert.strictEqual(d.calls.length, 0, 'no API call without a project');
     assert.deepStrictEqual(r, { ok: false, error: NO_PROJECT });
     assert.strictEqual(p.snapshot().error, NO_PROJECT);
-    assert.deepStrictEqual(p.getChildren().map(n => n.kind), ['selector']);
+    assert.deepStrictEqual(p.getChildren(), [], 'All Items stays empty; the Project section asks to pick');
   });
 
   test('switching to the same number of another owner drops the old result', async () => {

@@ -62,4 +62,36 @@ suite('Board webview end-to-end (synthetic data)', () => {
       emitter.dispose();
     }
   });
+
+  test('sidebar view chip opens the board on that view (new and already open board)', async function () {
+    this.timeout(60000);
+    const api = await vscode.extensions.getExtension(EXT_ID)!.activate();
+    const emitter = new vscode.EventEmitter<unknown>();
+    const raw = rawProject();
+    const data: ProjectData = { ...toProjectData(raw), model: toBoardModel(raw) };
+    const source = {
+      snapshot: () => ({ data, generation: 1, stale: false }),
+      load: async () => ({ ok: true }),
+      onDidLoad: emitter.event,
+      setActive: async () => undefined
+    };
+    const fakeApi: BoardApi = {
+      setOption: async () => {}, setNumber: async () => {}, setDate: async () => {}, clear: async () => {},
+      setPosition: async () => {}, addDraft: async () => 'X', detail: async () => ({ title: '', bodyHtml: '', comments: [] })
+    };
+    const existing = api.boardPanel();
+    if (existing) { existing.panel.dispose(); }
+    const panel = api.openBoard(source, fakeApi, 2);
+    try {
+      const lanes = await panel.waitRendered((a: any) => a.projectId === 'PVT_TEST' && a.view === 2);
+      assert.strictEqual(lanes.view, 2, 'fresh board opens on the requested view');
+      const again = api.openBoard(source, fakeApi, 1);
+      assert.strictEqual(again, panel, 'one board panel is reused');
+      const board = await panel.waitRendered((a: any) => a.view === 1);
+      assert.strictEqual(board.view, 1, 'open board switches view');
+    } finally {
+      panel.panel.dispose();
+      emitter.dispose();
+    }
+  });
 });

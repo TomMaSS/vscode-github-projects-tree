@@ -17,7 +17,7 @@ export interface BoardSource {
   setActive(ref: { number: number }): Promise<unknown>;
 }
 
-export interface RenderedAck { generation: number; projectId?: string; columns: number; cards: number; theme?: string; }
+export interface RenderedAck { generation: number; projectId?: string; columns: number; cards: number; theme?: string; view?: number; }
 
 /** Snapshot + read-after-write reload on top of a project source; shared by the panel and live tests. */
 export function sourceAdapter(source: BoardSource): { snapshot(): Snapshot; reload(accept?: (m: BoardModel) => boolean): Promise<ReloadResult> } {
@@ -100,10 +100,12 @@ export class BoardPanel {
     extUri: vscode.Uri,
     source: BoardSource,
     api: BoardApi,
-    listProjects: () => Promise<{ number: number; title: string }[]>
+    listProjects: () => Promise<{ number: number; title: string }[]>,
+    viewNumber?: number
   ): BoardPanel {
     if (BoardPanel.current) {
       BoardPanel.current.panel.reveal(vscode.ViewColumn.Active);
+      if (viewNumber !== undefined) { BoardPanel.current.selectView(viewNumber); }
       return BoardPanel.current;
     }
     const panel = vscode.window.createWebviewPanel('ghProjectsBoard', 'Board', vscode.ViewColumn.Active, {
@@ -112,7 +114,17 @@ export class BoardPanel {
       localResourceRoots: [vscode.Uri.joinPath(extUri, 'media', 'board')]
     });
     BoardPanel.current = new BoardPanel(panel, extUri, source, api, listProjects);
+    if (viewNumber !== undefined) { BoardPanel.current.selectView(viewNumber); }
     return BoardPanel.current;
+  }
+
+  private ready = false;
+  private pendingView?: number;
+
+  /** Switch the board to a view; delivered once the webview has started. */
+  selectView(viewNumber: number): void {
+    if (this.ready) { void this.panel.webview.postMessage({ type: 'selectView', number: viewNumber }); }
+    else { this.pendingView = viewNumber; }
   }
 
   private constructor(
@@ -151,14 +163,21 @@ export class BoardPanel {
 
   private onMessage(msg: any): void {
     if (msg && msg.type === 'rendered') {
-      const ack: RenderedAck = { generation: msg.generation, projectId: msg.projectId, columns: msg.columns, cards: msg.cards, theme: msg.theme };
+      const ack: RenderedAck = { generation: msg.generation, projectId: msg.projectId, columns: msg.columns, cards: msg.cards, theme: msg.theme, view: msg.view };
       this.lastRendered = ack;
       for (let i = this.renderWaiters.length - 1; i >= 0; i--) {
         if (this.renderWaiters[i].pred(ack)) { this.renderWaiters[i].resolve(ack); this.renderWaiters.splice(i, 1); }
       }
       return;
     }
-    void this.controller.handle(msg).catch(e => vscode.window.showErrorMessage(`GH Projects: ${e && e.message}`));
+    const handled = this.controller.handle(msg).catch(e => vscode.window.showErrorMessage(`GH Projects: ${e && e.message}`));
+    if (msg && msg.type === 'ready') {
+      this.ready = true;
+      const v = this.pendingView;
+      this.pendingView = undefined;
+      // After the initial data message, so the view exists when it is selected.
+      if (v !== undefined) { void handled.then(() => this.selectView(v)); }
+    }
   }
 
   /** Test hook: resolves on the first webview render ack matching `pred`. */

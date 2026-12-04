@@ -511,7 +511,8 @@
       type: 'rendered', generation, projectId: model && model.projectId,
       columns: document.querySelectorAll('.col[data-colsec], .lane-heads .col').length,
       cards: document.querySelectorAll('.card[data-id]').length,
-      theme: document.body.className
+      theme: document.body.className,
+      view: model ? (currentView() || {}).number : undefined
     });
   }
   new MutationObserver(() => postRendered()).observe(document.body, { attributes: true, attributeFilter: ['class'] });
@@ -539,6 +540,11 @@
         break;
       }
       case 'unsynced': unsynced = msg.message; if (model) { renderBanners(); } break;
+      case 'selectView':
+        // From the sidebar view chips. Kept even before data arrives; renderAll validates it.
+        viewNumber = msg.number; persist();
+        if (model) { closeMenu(); renderTabs(); renderBoard(); postRendered(); }
+        break;
       case 'detail':
         if (msg.reqId !== detailReq || !detail || detail.itemId !== msg.itemId) { break; }
         detail = { itemId: msg.itemId, detail: msg.detail, error: msg.error };

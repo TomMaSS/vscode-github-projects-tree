@@ -2,7 +2,7 @@
   "name": "projects-board-for-github",
   "displayName": "Projects Board for GitHub",
   "description": "Your GitHub Projects v2 board inside VS Code: drag cards, edit fields, read issues and add drafts without leaving the editor.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "tommass",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -35,6 +35,8 @@
     "Visualization"
   ],
   "activationEvents": [
+    "onView:ghProjectsHome",
+    "onView:ghProjectsMine",
     "onView:ghProjectsTree",
     "onCommand:ghProjects.openBoard",
     "onWebviewPanel:ghProjectsBoard"
@@ -53,15 +55,26 @@
     "views": {
       "ghProjects": [
         {
+          "type": "webview",
+          "id": "ghProjectsHome",
+          "name": "Project"
+        },
+        {
+          "id": "ghProjectsMine",
+          "name": "My Tasks",
+          "when": "ghProjects.hasProject"
+        },
+        {
           "id": "ghProjectsTree",
-          "name": "Issue Tracker"
+          "name": "All Items",
+          "when": "ghProjects.hasProject"
         }
       ]
     },
     "viewsWelcome": [
       {
         "view": "ghProjectsTree",
-        "contents": "Loading GitHub Project...\nIf nothing appears, sign in to GitHub and check the owner/number in settings.\n[Sign in & Refresh](command:ghProjects.refresh)\n[Open Settings](command:ghProjects.openSettings)"
+        "contents": "Loading project items…"
       }
     ],
     "commands": [
@@ -123,55 +136,60 @@
     "menus": {
       "view/title": [
         {
-          "command": "ghProjects.openBoard",
-          "when": "view == ghProjectsTree",
+          "command": "ghProjects.selectProject",
+          "when": "view == ghProjectsHome",
           "group": "navigation@1"
         },
         {
-          "command": "ghProjects.createIssue",
-          "when": "view == ghProjectsTree",
+          "command": "ghProjects.refresh",
+          "when": "view == ghProjectsHome",
           "group": "navigation@2"
+        },
+        {
+          "command": "ghProjects.openSettings",
+          "when": "view == ghProjectsHome",
+          "group": "1_cfg"
+        },
+        {
+          "command": "ghProjects.refresh",
+          "when": "view == ghProjectsMine",
+          "group": "navigation@1"
         },
         {
           "command": "ghProjects.filter",
           "when": "view == ghProjectsTree",
-          "group": "navigation@3"
+          "group": "navigation@1"
         },
         {
           "command": "ghProjects.groupBy",
           "when": "view == ghProjectsTree",
-          "group": "navigation@4"
+          "group": "navigation@2"
         },
         {
-          "command": "ghProjects.refresh",
+          "command": "ghProjects.createIssue",
           "when": "view == ghProjectsTree",
-          "group": "navigation@5"
-        },
-        {
-          "command": "ghProjects.openSettings",
-          "when": "view == ghProjectsTree",
-          "group": "1_cfg"
+          "group": "2_new"
         }
       ],
       "view/item/context": [
         {
           "command": "ghProjects.setStatus",
-          "when": "view == ghProjectsTree && viewItem == ghItem",
+          "when": "view =~ /^ghProjects(Tree|Mine)$/ && viewItem == ghItem",
           "group": "inline@1"
         },
         {
           "command": "ghProjects.changeField",
-          "when": "view == ghProjectsTree && viewItem == ghItem",
+          "when": "view =~ /^ghProjects(Tree|Mine)$/ && viewItem == ghItem",
           "group": "inline@2"
         },
         {
           "command": "ghProjects.open",
-          "when": "view == ghProjectsTree && viewItem == ghItem",
+          "when": "view =~ /^ghProjects(Tree|Mine)$/ && viewItem == ghItem",
           "group": "inline@3"
         },
         {
           "command": "ghProjects.openDetail",
-          "when": "view == ghProjectsTree && viewItem == ghItem",
+          "when": "view =~ /^ghProjects(Tree|Mine)$/ && viewItem == ghItem",
           "group": "1_open"
         }
       ],
