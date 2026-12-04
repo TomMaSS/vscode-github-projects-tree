@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.1
+
+First version on the Visual Studio Marketplace.
+
+- The extension no longer reads `GH_TOKEN` / `GITHUB_TOKEN` from the environment.
+  VS Code's GitHub sign-in is the only source of the token.
+- Release pipeline hardened: actions pinned to commit SHAs, publishing tools
+  pinned to exact versions, publish jobs limited to release tags.
+
 ## 0.5.0
 
 The board is now the main screen; the sidebar leads to it.

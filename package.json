@@ -2,7 +2,7 @@
   "name": "projects-board-for-github",
   "displayName": "Projects Board for GitHub",
   "description": "Your GitHub Projects v2 board inside VS Code: drag cards, edit fields, read issues and add drafts without leaving the editor.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "publisher": "tommass",
   "license": "MIT",
   "icon": "media/icon.png",

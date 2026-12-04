@@ -164,9 +164,8 @@ The project you pick in the switcher is remembered.
 
 **Authentication.** The extension uses VS Code's built-in GitHub sign-in with the
 `repo`, `project` and `read:org` scopes (`read:org` lets it list the projects of
-your organizations). If
-`GH_TOKEN` or `GITHUB_TOKEN` is set, it uses that token instead, which is how
-headless runs and tests sign in. The token goes only to `api.github.com`. The
+your organizations). It never reads tokens from environment variables. The token
+goes only to `api.github.com`. The
 extension sends no telemetry and makes no other network requests.
 
 ## Commands

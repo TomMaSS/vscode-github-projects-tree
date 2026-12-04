@@ -53,18 +53,20 @@ export interface ItemDetail {
 // read:org lets the project switcher see private organization memberships.
 export const AUTH_SCOPES = ['repo', 'project', 'read:org'];
 
+// Set only by the test runner (src/test/suite/index.ts). The extension itself
+// never reads tokens from the environment: VS Code's GitHub sign-in is the only source.
+let testToken: string | undefined;
+export function setTestToken(token: string | undefined): void { testToken = token || undefined; }
+
 export async function getToken(): Promise<string> {
-  const envTok = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
-  if (envTok) {
-    return envTok;
-  }
+  if (testToken) { return testToken; }
   const session = await vscode.authentication.getSession('github', AUTH_SCOPES, { createIfNone: true });
   return session.accessToken;
 }
 
 /** True when a token is available without prompting the user. */
 export async function isSignedIn(): Promise<boolean> {
-  if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) { return true; }
+  if (testToken) { return true; }
   try {
     return !!(await vscode.authentication.getSession('github', AUTH_SCOPES, { silent: true }));
   } catch {

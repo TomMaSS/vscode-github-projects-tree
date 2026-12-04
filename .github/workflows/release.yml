@@ -1,8 +1,14 @@
 name: Release
 
-# Push a tag like v0.4.0 to build the VSIX and publish a GitHub release.
+# Push a tag like v0.5.1 to build the VSIX and publish a GitHub release.
 # Marketplace / Open VSX publishing use OIDC Trusted Publishing and turn on via
 # repository variables (see docs/PUBLISHING.md); until then those jobs are skipped.
+#
+# Supply-chain rules for this file:
+# - third-party actions are pinned to a full commit SHA (the tag is only a comment);
+# - CLI tools run via npx are pinned to an exact version;
+# - each job gets only the permissions it needs; publish jobs run in a protected
+#   environment that accepts deployments from v* tags only.
 on:
   push:
     tags: ['v*']
@@ -10,20 +16,27 @@ on:
 permissions:
   contents: read
 
+env:
+  VSCE: '@vscode/vsce@4.1.1'
+  OVSX: 'ovsx@1.4.0'
+
 jobs:
   package:
     runs-on: ubuntu-latest
     outputs:
       vsix: ${{ steps.pack.outputs.vsix }}
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 20
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
           cache: npm
 
-      - run: npm ci
+      # No dependency install scripts: the build needs none.
+      - run: npm ci --ignore-scripts
 
       - name: Tag matches package.json version
         run: |
@@ -38,16 +51,20 @@ jobs:
         id: pack
         run: |
           set -euo pipefail
-          npx --yes @vscode/vsce package
+          npx --yes "$VSCE" package
           vsix="$(ls *.vsix)"
           echo "vsix=${vsix}" >> "$GITHUB_OUTPUT"
-          npx --yes @vscode/vsce ls | tee files.txt
+          npx --yes "$VSCE" ls | tee files.txt
           # Private material must never ship.
           if grep -E '^(docs|src|scripts)/' files.txt; then
             echo "::error::unexpected files in the VSIX"; exit 1
           fi
+          # The extension must not read tokens from the environment.
+          if grep -rn 'process\.env' out --include='*.js' --exclude-dir=test; then
+            echo "::error::process.env read in shipped code"; exit 1
+          fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vsix
           path: ${{ steps.pack.outputs.vsix }}
@@ -58,10 +75,14 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      VSIX: ${{ needs.package.outputs.vsix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vsix
 
@@ -73,7 +94,8 @@ jobs:
           cat >> notes.md <<'EOF'
 
           ### Install
-          Download `projects-board-for-github.vsix` below and drag it into the
+          Install from the Visual Studio Marketplace (search "Projects Board for GitHub"),
+          or download `projects-board-for-github.vsix` below and drag it into the
           Extensions panel of VS Code (or Extensions → `···` → **Install from VSIX…**).
           Step-by-step guide: [How to install](https://github.com/TomMaSS/vscode-github-projects-tree#how-to-install).
           EOF
@@ -82,11 +104,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           # Same file under a fixed name, so README can link to
           # releases/latest/download/projects-board-for-github.vsix
-          cp "${{ needs.package.outputs.vsix }}" projects-board-for-github.vsix
-          gh release create "${GITHUB_REF_NAME}" "${{ needs.package.outputs.vsix }}" projects-board-for-github.vsix \
-            --title "${GITHUB_REF_NAME}" --notes-file notes.md --verify-tag
+          cp "$VSIX" projects-board-for-github.vsix
+          gh release create "$GITHUB_REF_NAME" "$VSIX" projects-board-for-github.vsix \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
 
   marketplace:
     # Trusted Publishing (OIDC): no stored token. Needs a Trusted Publishing
@@ -98,14 +121,15 @@ jobs:
     environment: marketplace
     permissions:
       id-token: write
-      contents: read
+    env:
+      VSIX: ${{ needs.package.outputs.vsix }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vsix
 
       - name: Publish to Visual Studio Marketplace
-        run: npx --yes @vscode/vsce@^4.1.0 publish --oidc --packagePath "${{ needs.package.outputs.vsix }}"
+        run: npx --yes "$VSCE" publish --oidc --packagePath "$VSIX"
 
   open-vsx:
     # Open VSX (Cursor, VSCodium, Windsurf). Trusted Publishing works only after
@@ -117,11 +141,12 @@ jobs:
     environment: open-vsx
     permissions:
       id-token: write
-      contents: read
+    env:
+      VSIX: ${{ needs.package.outputs.vsix }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vsix
 
       - name: Publish to Open VSX
-        run: npx --yes ovsx publish "${{ needs.package.outputs.vsix }}" --trusted-publishing
+        run: npx --yes "$OVSX" publish "$VSIX" --trusted-publishing
